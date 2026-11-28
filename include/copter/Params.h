@@ -653,7 +653,7 @@ namespace copter
     {
         static const char* const TUNE_SOURCES[] = { "MODEL", "BETAFLIGHT" };
         // порядок — как Config::RxProtocol (static_assert в main_copter.cpp)
-        static const char* const RX_PROVIDERS[] = { "IBUS", "SBUS", "CRSF" };
+        static const char* const RX_PROVIDERS[] = { "IBUS", "SBUS", "CRSF", "GHST" };
         static const char* const OFF_ON[] = { "OFF", "ON" };
         // порядок — как EscProtocol (имена — как motor_pwm_protocol в BF)
         static const char* const ESC_PROTOCOLS[] = { "PWM", "ONESHOT125", "ONESHOT42", "MULTISHOT",
@@ -961,8 +961,8 @@ namespace copter
               "предел газа: SCALE — весь ход сжат, CLIP — верх срезан" },
             { "throttle_limit_percent", kInt, kRate, kGroupRates, 25, 100, 100, kTable, "%", nullptr, 0,
               "предел газа (обучение, мощная батарея на мелком коптере)" },
-            { "serialrx_provider", kEnum, kMaster, kGroupRx, 0, 2, 0, kTable, "", RX_PROVIDERS, 3,
-              "протокол приёмника: IBUS — FlySky, SBUS — FrSky и др., CRSF — ExpressLRS, Crossfire" },
+            { "serialrx_provider", kEnum, kMaster, kGroupRx, 0, 3, 0, kTable, "", RX_PROVIDERS, 4,
+              "протокол приёмника: IBUS — FlySky, SBUS — FrSky и др., CRSF — ExpressLRS, Crossfire, GHST — ImmersionRC Ghost" },
             { "rx_min_usec", kInt, kMaster, kGroupRx, 750, 2250, 885, kTable, "мкс", nullptr, 0,
               "импульс короче — ошибка канала (стик — потеря связи, AUX — держится прежнее)" },
             { "rx_max_usec", kInt, kMaster, kGroupRx, 750, 2250, 2115, kTable, "мкс", nullptr, 0,

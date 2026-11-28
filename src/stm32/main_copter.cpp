@@ -96,7 +96,7 @@
 #endif
 
 static_assert(static_cast<uint8_t>(Config::RxProtocol::IBUS) == 0 && static_cast<uint8_t>(Config::RxProtocol::SBUS) == 1 &&
-                  static_cast<uint8_t>(Config::RxProtocol::CRSF) == 2,
+                  static_cast<uint8_t>(Config::RxProtocol::CRSF) == 2 && static_cast<uint8_t>(Config::RxProtocol::GHST) == 3,
               "serialrx_provider (copter/Params.h) — номер как в Config::RxProtocol");
 
 

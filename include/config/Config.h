@@ -615,9 +615,10 @@ namespace Config
     //   IBUS — FlySky (FS-iA6B, FS-iA10B);
     //   SBUS — FrSky, Futaba, RadioMaster, Jumper и большинство других;
     //          сигнал инвертированный, инверсию делает сам UART;
-    //   CRSF — ExpressLRS, TBS Crossfire и Tracer.
-    // У SBUS и CRSF каналов 16, прошивка берёт первые RC_CHANNELS.
-    enum class RxProtocol : uint8_t { IBUS, SBUS, CRSF };
+    //   CRSF — ExpressLRS, TBS Crossfire и Tracer;
+    //   GHST — ImmersionRC Ghost (Atto, Zepto): сигнал приёмника — на PIN_RC_RX.
+    // У SBUS, CRSF и GHST каналов 16, прошивка берёт первые RC_CHANNELS.
+    enum class RxProtocol : uint8_t { IBUS, SBUS, CRSF, GHST };
     constexpr RxProtocol RX_PROTOCOL = RxProtocol::IBUS;
 
     constexpr uint8_t RC_CHANNELS = 10;  // @fixed
@@ -628,6 +629,7 @@ namespace Config
     constexpr uint32_t IBUS_BAUDRATE = 115200;  // @fixed
     constexpr uint32_t SBUS_BAUDRATE = 100000;  // @fixed
     constexpr uint32_t CRSF_BAUDRATE = 420000;  // @fixed
+    constexpr uint32_t GHST_BAUDRATE = 420000;  // @fixed
 
     // При отсутствии корректного кадра дольше этого времени приёмник
     // считается потерянным.

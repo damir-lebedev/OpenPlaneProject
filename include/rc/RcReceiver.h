@@ -5,6 +5,7 @@
 #include "config/Config.h"
 #include "hal/IUartPort.h"
 #include "rc/CrsfParser.h"
+#include "rc/GhstParser.h"
 #include "rc/IBusParser.h"
 #include "rc/RcChannelState.h"
 #include "rc/RcInput.h"
@@ -18,8 +19,8 @@
 // Протокол — Config::RX_PROTOCOL (коптер меняет его без пересборки:
 // setProtocol(), настройка serialrx_provider):
 //   iBUS — FlySky;  SBUS — FrSky, Futaba, RadioMaster, Jumper...;
-//   CRSF — ExpressLRS, TBS Crossfire.
-// Разбор кадров — IBusParser / SbusParser / CrsfParser; здесь общее:
+//   CRSF — ExpressLRS, TBS Crossfire;  GHST — ImmersionRC Ghost.
+// Разбор кадров — IBusParser / SbusParser / CrsfParser / GhstParser; здесь общее:
 // таймаут кадров, failsafe, реверс каналов, счётчики. Сам UART
 // спрятан за IUartPort: пины — в реализации, сюда приходят скорость
 // и формат кадра (у SBUS — 8E2 с инверсией).
@@ -28,7 +29,7 @@
 //   • кадров нет дольше RX_TIMEOUT_US — обрыв провода, приёмник умер
 //     или по потере связи молчит (так ExpressLRS по умолчанию);
 //   • приёмник сам сообщает о failsafe: флаг в кадре SBUS, качество
-//     связи 0 % в статистике CRSF;
+//     связи 0 % в статистике CRSF и GHST;
 //   • газ ниже RX_FAILSAFE_THROTTLE_US (канал газа — CH3, у коптера —
 //     по карте каналов, setThrottleChannel()) — так failsafe сообщает FS-iA6B
 //     (он кадры слать не перестаёт, см. комментарий у
@@ -45,6 +46,7 @@ inline const char* rxProtocolName(Config::RxProtocol protocol)
     {
         case Config::RxProtocol::SBUS: return "SBUS";
         case Config::RxProtocol::CRSF: return "CRSF";
+        case Config::RxProtocol::GHST: return "GHST";
         default:                       return "iBUS";
     }
 }
@@ -67,6 +69,9 @@ public:
                 break;
             case Config::RxProtocol::CRSF:
                 portReady = serial.begin(Config::CRSF_BAUDRATE, UartFormat::STANDARD_8N1);
+                break;
+            case Config::RxProtocol::GHST:
+                portReady = serial.begin(Config::GHST_BAUDRATE, UartFormat::STANDARD_8N1);
                 break;
             default:
                 portReady = serial.begin(Config::IBUS_BAUDRATE, UartFormat::STANDARD_8N1);
@@ -107,6 +112,9 @@ public:
                 case Config::RxProtocol::CRSF:
                     if (crsf.feed(value)) accept(crsf.values(), false);
                     break;
+                case Config::RxProtocol::GHST:
+                    if (ghst.feed(value)) accept(ghst.values(), false);
+                    break;
                 default:
                     if (ibus.feed(value)) accept(ibus.values(), false);
                     break;
@@ -143,7 +151,8 @@ public:
     // failsafe-газ ниже нормы.
     bool isFailsafeReported() const
     {
-        return failsafeReported || (protocol == Config::RxProtocol::CRSF && crsf.failsafe());
+        return failsafeReported || (protocol == Config::RxProtocol::CRSF && crsf.failsafe()) ||
+               (protocol == Config::RxProtocol::GHST && ghst.failsafe());
     }
 
     uint32_t getLastFrameTime() const
@@ -159,6 +168,7 @@ public:
         {
             case Config::RxProtocol::SBUS: return sbus.badFrames();
             case Config::RxProtocol::CRSF: return crsf.badFrames();
+            case Config::RxProtocol::GHST: return ghst.badFrames();
             default:                       return ibus.badFrames();
         }
     }
@@ -166,16 +176,20 @@ public:
     Config::RxProtocol getProtocol() const { return protocol; }
     const char* getProtocolName() const { return rxProtocolName(protocol); }
 
-    // Качество связи по радио, % — его сообщает только CRSF; −1 — неизвестно.
+    // Качество связи по радио, % — его сообщают CRSF и GHST; −1 — неизвестно.
     int16_t getLinkQuality() const
     {
-        return protocol == Config::RxProtocol::CRSF ? crsf.linkQuality() : -1;
+        if (protocol == Config::RxProtocol::CRSF) return crsf.linkQuality();
+        if (protocol == Config::RxProtocol::GHST) return ghst.linkQuality();
+        return -1;
     }
 
-    // Уровень сигнала, dBm — только CRSF; 0 — неизвестно.
+    // Уровень сигнала, dBm — CRSF и GHST; 0 — неизвестно.
     int16_t getRssiDbm() const
     {
-        return protocol == Config::RxProtocol::CRSF ? crsf.rssiDbm() : 0;
+        if (protocol == Config::RxProtocol::CRSF) return crsf.rssiDbm();
+        if (protocol == Config::RxProtocol::GHST) return ghst.rssiDbm();
+        return 0;
     }
 
     // UART открылся в формате протокола. false — порт так не умеет
@@ -191,6 +205,7 @@ private:
     IBusParser ibus;
     SbusParser sbus;
     CrsfParser crsf;
+    GhstParser ghst;
 
     RcChannelState state;
 
