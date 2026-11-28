@@ -62,9 +62,10 @@ def pad_sx(num, x, y, kind, shape, sx, sy, net, drill=None, layer_side="B"):
 class FP:
     def __init__(self, ref, value, x, y, side="F", lib="OpenPlane"):
         self.ref, self.value, self.x, self.y, self.side = ref, value, x, y, side
-        self.pads, self.gfx, self.lib = [], [], lib
+        self.pads, self.gfx, self.lib, self.rects = [], [], lib, []
     def pad(self, num, ax, ay, kind, shape, sx, sy, net="", drill=None):
         # ax, ay — абсолютные координаты платы
+        self.rects.append((ax - sx / 2, ay - sy / 2, ax + sx / 2, ay + sy / 2))
         self.pads.append(pad_sx(num, ax - self.x, ay - self.y, kind, shape, sx, sy, net, drill, self.side))
         return (ax, ay)
     def line(self, x1, y1, x2, y2, layer=None, w=0.12):
@@ -277,7 +278,7 @@ for i, (k, y) in enumerate(YC.items()):
     if k in ("BUZ", "LIGHT"):
         continue
     c0805(f"CR{i}", "100n", RAIL_R + 1.0, y + 2.4, "+5VB", "GND")
-c0805("CR_ESC10", "10u", RAIL_R + 1.0, YC["ESC"] - 2.6, "+5VB", "GND")
+c0805("C9", "10u", RAIL_R + 1.0, YC["ESC"] - 2.6, "+5VB", "GND")
 
 # --- ключи под DevEBox (Q1 пищалка, Q2 огни) ---
 # Q1: затвор PE15 (J3-13, ряд 7), сток наружу через промежуток 7/8
@@ -377,7 +378,7 @@ xh("UART2", [(L1, YL["U2"]), (L2, YL["U2"]), (LP, YL["U2"]), (LG, YL["U2"])], "h
 for i, (k, y) in enumerate(YL.items()):
     dy = -2.6 if k == "TEL" else 2.4
     c0805(f"CL{i}", "100n", LP - 1.0, y + dy, "GND", "+5VB")
-c0805("CL_GPS10", "10u", LP - 1.0, YL["GPS"] - 2.6, "GND", "+5VB")
+c0805("C10", "10u", LP - 1.0, YL["GPS"] - 2.6, "GND", "+5VB")
 # GPS: PD8 (TX, J2-8 внутр.) через 3/4 -> ножка 2; PD9 (RX) -> ножка 1
 track("GPS_TX", WG, j2(8), (X2i, gp(3)), (X2o - 1.6, gp(3)))
 track("GPS_TX", WS, (X2o - 1.6, gp(3)), (L2, gp(3)), (L2, YL["GPS"]))
@@ -421,6 +422,72 @@ track("+3V3B", W3, (X3V, 72.0), (38.5, 72.0))
 testpad("TP_GND", 41.0, 72.0, "GND", "GND")
 for ref, x, y in [("H1", 3.0, 64.0), ("H2", 3.0, 94.5), ("H3", 87.0, 45.5), ("H4", 86.5, 94.5)]:
     hole(ref, x, y)
+
+# ----- подписи SMD на стороне меди (B.SilkS) -----
+# Второй проход лазера по плате, закрашенной после травления: выжигаются
+# окна над площадками (B.Mask, +MASK_GAP) и эти подписи. Место каждой
+# подписи ищется рядом с деталью, не ближе LAB_GAP к окнам площадок.
+MASK_GAP, LAB_GAP = 0.15, 0.4
+def short_value(fp):
+    v = fp.value.split("_")[-1]
+    if fp.value.startswith("R_") and not v[-1].isalpha():
+        v += "R"                       # 100 -> 100R, чтобы не спутать с кондёром
+    return v
+def grow(r, d):
+    return (r[0] - d, r[1] - d, r[2] + d, r[3] + d)
+def hit(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+def text_box(t, x, y, size, ang):
+    w, h = len(t) * size * 0.9 + 0.15, size * 1.15
+    if ang == 90:
+        w, h = h, w
+    return (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+blocked = [grow(r, MASK_GAP + LAB_GAP) for f in fps for r in f.rects]
+smd = [f for f in fps if f.side == "B"]
+for f in smd:                          # тело детали между площадками
+    xs = [c for r in f.rects for c in (r[0], r[2])]; ys = [c for r in f.rects for c in (r[1], r[3])]
+    blocked.append(grow((min(xs), min(ys), max(xs), max(ys)), 0.25))
+# метка катода SS16 — полоска у площадки K (как полоса на корпусе)
+d1 = next(f for f in smd if f.ref == "D1")
+kx = d1.rects[1][2] + 0.45
+sline(kx, d1.y - 1.0, kx, d1.y + 1.0, "B.SilkS", 0.3)
+blocked.append((kx - 0.5, d1.y - 1.3, kx + 0.5, d1.y + 1.3))
+SIZE = 0.8
+def options(f):
+    """Все свободные места для подписи, лучшие первыми."""
+    xs = [c for r in f.rects for c in (r[0], r[2])]; ys = [c for r in f.rects for c in (r[1], r[3])]
+    x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    full, val = f"{f.ref} {short_value(f)}", short_value(f)
+    out = []
+    for t, size in ((full, SIZE), (val, SIZE), (val, 0.65)):
+        for gap in (0.3, 0.8, 1.5, 2.4):
+            for ang in (0, 90):
+                b0 = text_box(t, 0, 0, size, ang)
+                hw, hh = b0[2], b0[3]
+                cands = [(cx, y1 - gap - hh), (cx, y2 + gap + hh), (x2 + gap + hw, cy), (x1 - gap - hw, cy),
+                         (x1 + hw, y1 - gap - hh), (x2 - hw, y1 - gap - hh), (x1 + hw, y2 + gap + hh), (x2 - hw, y2 + gap + hh)]
+                for (x, y) in cands:
+                    b = text_box(t, x, y, size, ang)
+                    if b[0] < 0.8 or b[1] < 0.8 or b[2] > W - 0.8 or b[3] > H - 0.8:
+                        continue
+                    if any(hit(b, o) for o in blocked):
+                        continue
+                    out.append((t, x, y, ang, b, size))
+    return out
+todo, unplaced = list(smd), []
+while todo:                            # сначала детали, которым места меньше всего
+    opts = [(len(o), i, o) for i, o in ((i, options(f)) for i, f in enumerate(todo))]
+    n, i, o = min(opts, key=lambda z: z[0])
+    f = todo.pop(i)
+    if n == 0:
+        unplaced.append(f.ref)
+        continue
+    t, x, y, ang, b, size = o[0]
+    silk(t, x, y, size, "B.SilkS", ang)
+    blocked.append(grow(b, 0.15))
+if unplaced:
+    print("unlabeled:", " ".join(unplaced))
 
 # ----- надписи (F.SilkS — лазером на голом текстолите) -----
 def lab(t, x, y, s=1.0):
@@ -466,7 +533,7 @@ def board_sx():
            '    (44 "Edge.Cuts" user) (45 "Margin" user) (46 "B.CrtYd" user "B.Courtyard") (47 "F.CrtYd" user "F.Courtyard")',
            '    (48 "B.Fab" user) (49 "F.Fab" user)',
            '  )',
-           '  (setup (pad_to_mask_clearance 0))']
+           f'  (setup (pad_to_mask_clearance {MASK_GAP}))']
     for name, i in nets.items():
         out.append(f'  (net {i} "{name}")')
     for f in fps:
