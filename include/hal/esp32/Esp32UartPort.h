@@ -28,6 +28,7 @@ public:
     bool begin(uint32_t baud, UartFormat format) override
     {
         if (format == UartFormat::SBUS_8E2_INVERTED) serial.begin(baud, SERIAL_8E2, rx, tx, true);
+        else if (format == UartFormat::INVERTED_8N1) serial.begin(baud, SERIAL_8N1, rx, tx, true);
         else serial.begin(baud, SERIAL_8N1, rx, tx);
         return true;
     }

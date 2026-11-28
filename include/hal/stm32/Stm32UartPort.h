@@ -62,6 +62,11 @@ public:
             serial->setRxInvert();   // только до begin()
             serial->begin(baud, SERIAL_8E2);
         }
+        else if (format == UartFormat::INVERTED_8N1)
+        {
+            serial->setRxInvert();
+            serial->begin(baud, SERIAL_8N1);
+        }
         else
         {
             serial->begin(baud, SERIAL_8N1);

@@ -616,9 +616,11 @@ namespace Config
     //   SBUS — FrSky, Futaba, RadioMaster, Jumper и большинство других;
     //          сигнал инвертированный, инверсию делает сам UART;
     //   CRSF — ExpressLRS, TBS Crossfire и Tracer;
-    //   GHST — ImmersionRC Ghost (Atto, Zepto): сигнал приёмника — на PIN_RC_RX.
-    // У SBUS, CRSF и GHST каналов 16, прошивка берёт первые RC_CHANNELS.
-    enum class RxProtocol : uint8_t { IBUS, SBUS, CRSF, GHST };
+    //   GHST — ImmersionRC Ghost (Atto, Zepto): сигнал приёмника — на PIN_RC_RX;
+    //   FPORT — FrSky F.Port (каналы; телеметрия — позже), сигнал инвертированный;
+    //   SPEK1024 / SPEK2048 — спутник Spektrum DSM2 (22 мс) / DSMX (11 мс).
+    // У SBUS, CRSF, GHST и FPORT каналов 16, у SPEK2048 — 12, прошивка берёт первые RC_CHANNELS.
+    enum class RxProtocol : uint8_t { IBUS, SBUS, CRSF, GHST, FPORT, SPEK1024, SPEK2048 };
     constexpr RxProtocol RX_PROTOCOL = RxProtocol::IBUS;
 
     constexpr uint8_t RC_CHANNELS = 10;  // @fixed
@@ -630,6 +632,8 @@ namespace Config
     constexpr uint32_t SBUS_BAUDRATE = 100000;  // @fixed
     constexpr uint32_t CRSF_BAUDRATE = 420000;  // @fixed
     constexpr uint32_t GHST_BAUDRATE = 420000;  // @fixed
+    constexpr uint32_t FPORT_BAUDRATE = 115200;  // @fixed
+    constexpr uint32_t SPEKTRUM_BAUDRATE = 115200;  // @fixed
 
     // При отсутствии корректного кадра дольше этого времени приёмник
     // считается потерянным.

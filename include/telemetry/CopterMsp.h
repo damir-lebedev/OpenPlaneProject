@@ -1443,8 +1443,10 @@ namespace copter
             }
         }
 
-        // serialrx_provider BF: SBUS 2, IBUS 7, CRSF 9 (наши 1, 0, 2).
-        static uint8_t bfProvider(uint8_t ours) { return ours == 0 ? 7 : ours == 1 ? 2 : 9; }
+        // serialrx_provider BF по нашему номеру (Config::RxProtocol):
+        // IBUS 7, SBUS 2, CRSF 9, GHST 14, FPORT 12, SPEK1024 0, SPEK2048 1.
+        static constexpr uint8_t BF_PROVIDERS[] = { 7, 2, 9, 14, 12, 0, 1 };
+        static uint8_t bfProvider(uint8_t ours) { return ours < sizeof(BF_PROVIDERS) ? BF_PROVIDERS[ours] : 9; }
 
         void rxConfig(msp::Writer& w)
         {
@@ -1477,9 +1479,8 @@ namespace copter
         void setRxConfig(msp::Reader& r)
         {
             const uint8_t bf = r.u8();
-            if (bf == 7) set(PARAM_SERIALRX_PROVIDER, 0);
-            else if (bf == 2) set(PARAM_SERIALRX_PROVIDER, 1);
-            else if (bf == 9) set(PARAM_SERIALRX_PROVIDER, 2);
+            for (uint8_t ours = 0; ours < sizeof(BF_PROVIDERS); ++ours)
+                if (BF_PROVIDERS[ours] == bf) set(PARAM_SERIALRX_PROVIDER, ours);
             set(PARAM_MAX_CHECK, r.u16());
             r.u16();
             set(PARAM_MIN_CHECK, r.u16());

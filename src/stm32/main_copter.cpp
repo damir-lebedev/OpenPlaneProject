@@ -96,7 +96,9 @@
 #endif
 
 static_assert(static_cast<uint8_t>(Config::RxProtocol::IBUS) == 0 && static_cast<uint8_t>(Config::RxProtocol::SBUS) == 1 &&
-                  static_cast<uint8_t>(Config::RxProtocol::CRSF) == 2 && static_cast<uint8_t>(Config::RxProtocol::GHST) == 3,
+                  static_cast<uint8_t>(Config::RxProtocol::CRSF) == 2 && static_cast<uint8_t>(Config::RxProtocol::GHST) == 3 &&
+                  static_cast<uint8_t>(Config::RxProtocol::FPORT) == 4 && static_cast<uint8_t>(Config::RxProtocol::SPEK1024) == 5 &&
+                  static_cast<uint8_t>(Config::RxProtocol::SPEK2048) == 6,
               "serialrx_provider (copter/Params.h) — номер как в Config::RxProtocol");
 
 
@@ -1817,6 +1819,7 @@ void setup()
     if (magL.begin()) compass = &magL;
     else if (magP.begin()) compass = &magP;
 
+    rcReceiver.setSpektrumAetr(false);   // как BF: порядок TAER, `map TAER1234`
     rcReceiver.begin();
     applySettings();   // протокол из настроек, карта каналов, режимы
     updatePinio(true);

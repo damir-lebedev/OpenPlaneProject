@@ -233,7 +233,7 @@ public:
 
     bool begin(uint32_t baudRate, UartFormat frameFormat) override
     {
-        if (frameFormat == UartFormat::SBUS_8E2_INVERTED && !supportsSbus) return false;
+        if (frameFormat != UartFormat::STANDARD_8N1 && !supportsSbus) return false;   // инверсии нет
         baud = baudRate;
         format = frameFormat;
         beginCalls++;

@@ -5,11 +5,13 @@
 #include "config/Config.h"
 #include "hal/IUartPort.h"
 #include "rc/CrsfParser.h"
+#include "rc/FportParser.h"
 #include "rc/GhstParser.h"
 #include "rc/IBusParser.h"
 #include "rc/RcChannelState.h"
 #include "rc/RcInput.h"
 #include "rc/SbusParser.h"
+#include "rc/SpektrumParser.h"
 
 // ============================================================
 // ПРИЁМНИК ПУЛЬТА
@@ -19,8 +21,10 @@
 // Протокол — Config::RX_PROTOCOL (коптер меняет его без пересборки:
 // setProtocol(), настройка serialrx_provider):
 //   iBUS — FlySky;  SBUS — FrSky, Futaba, RadioMaster, Jumper...;
-//   CRSF — ExpressLRS, TBS Crossfire;  GHST — ImmersionRC Ghost.
-// Разбор кадров — IBusParser / SbusParser / CrsfParser / GhstParser; здесь общее:
+//   CRSF — ExpressLRS, TBS Crossfire;  GHST — ImmersionRC Ghost;
+//   FPORT — FrSky F.Port;  SPEK1024 / SPEK2048 — спутник Spektrum.
+// Разбор кадров — IBusParser / SbusParser / CrsfParser / GhstParser /
+// FportParser / SpektrumParser; здесь общее:
 // таймаут кадров, failsafe, реверс каналов, счётчики. Сам UART
 // спрятан за IUartPort: пины — в реализации, сюда приходят скорость
 // и формат кадра (у SBUS — 8E2 с инверсией).
@@ -28,8 +32,8 @@
 // Потеря связи — любой из признаков (isSignalLost()):
 //   • кадров нет дольше RX_TIMEOUT_US — обрыв провода, приёмник умер
 //     или по потере связи молчит (так ExpressLRS по умолчанию);
-//   • приёмник сам сообщает о failsafe: флаг в кадре SBUS, качество
-//     связи 0 % в статистике CRSF и GHST;
+//   • приёмник сам сообщает о failsafe: флаг в кадре SBUS и FPort,
+//     качество связи 0 % в статистике CRSF и GHST;
 //   • газ ниже RX_FAILSAFE_THROTTLE_US (канал газа — CH3, у коптера —
 //     по карте каналов, setThrottleChannel()) — так failsafe сообщает FS-iA6B
 //     (он кадры слать не перестаёт, см. комментарий у
@@ -47,6 +51,9 @@ inline const char* rxProtocolName(Config::RxProtocol protocol)
         case Config::RxProtocol::SBUS: return "SBUS";
         case Config::RxProtocol::CRSF: return "CRSF";
         case Config::RxProtocol::GHST: return "GHST";
+        case Config::RxProtocol::FPORT: return "FPort";
+        case Config::RxProtocol::SPEK1024: return "SPEK1024";
+        case Config::RxProtocol::SPEK2048: return "SPEK2048";
         default:                       return "iBUS";
     }
 }
@@ -73,6 +80,14 @@ public:
             case Config::RxProtocol::GHST:
                 portReady = serial.begin(Config::GHST_BAUDRATE, UartFormat::STANDARD_8N1);
                 break;
+            case Config::RxProtocol::FPORT:
+                portReady = serial.begin(Config::FPORT_BAUDRATE, UartFormat::INVERTED_8N1);
+                break;
+            case Config::RxProtocol::SPEK1024:
+            case Config::RxProtocol::SPEK2048:
+                spektrum.setResolution(protocol == Config::RxProtocol::SPEK2048);
+                portReady = serial.begin(Config::SPEKTRUM_BAUDRATE, UartFormat::STANDARD_8N1);
+                break;
             default:
                 portReady = serial.begin(Config::IBUS_BAUDRATE, UartFormat::STANDARD_8N1);
                 break;
@@ -91,6 +106,11 @@ public:
         failsafeReported = false;
         begin();
     }
+
+    // Spektrum шлёт каналы в порядке TAER (газ — первый). Самолёту нужен
+    // AETR (газ — CH3, карты каналов нет) — по умолчанию переставляем;
+    // коптер берёт сырой порядок, как BF (`map TAER1234`).
+    void setSpektrumAetr(bool reorder) { spektrumAetr = reorder; }
 
     // Канал газа (порог failsafe по газу) — у коптера по карте `map`.
     void setThrottleChannel(uint8_t channel)
@@ -114,6 +134,13 @@ public:
                     break;
                 case Config::RxProtocol::GHST:
                     if (ghst.feed(value)) accept(ghst.values(), false);
+                    break;
+                case Config::RxProtocol::FPORT:
+                    if (fport.feed(value)) accept(fport.values(), fport.failsafe());
+                    break;
+                case Config::RxProtocol::SPEK1024:
+                case Config::RxProtocol::SPEK2048:
+                    if (spektrum.feed(value, micros())) acceptSpektrum();
                     break;
                 default:
                     if (ibus.feed(value)) accept(ibus.values(), false);
@@ -169,6 +196,9 @@ public:
             case Config::RxProtocol::SBUS: return sbus.badFrames();
             case Config::RxProtocol::CRSF: return crsf.badFrames();
             case Config::RxProtocol::GHST: return ghst.badFrames();
+            case Config::RxProtocol::FPORT: return fport.badFrames();
+            case Config::RxProtocol::SPEK1024:
+            case Config::RxProtocol::SPEK2048: return spektrum.badFrames();
             default:                       return ibus.badFrames();
         }
     }
@@ -176,11 +206,13 @@ public:
     Config::RxProtocol getProtocol() const { return protocol; }
     const char* getProtocolName() const { return rxProtocolName(protocol); }
 
-    // Качество связи по радио, % — его сообщают CRSF и GHST; −1 — неизвестно.
+    // Качество связи по радио, % — его сообщают CRSF и GHST (у FPort —
+    // RSSI 0…100 %); −1 — неизвестно.
     int16_t getLinkQuality() const
     {
         if (protocol == Config::RxProtocol::CRSF) return crsf.linkQuality();
         if (protocol == Config::RxProtocol::GHST) return ghst.linkQuality();
+        if (protocol == Config::RxProtocol::FPORT) return fport.linkQuality();
         return -1;
     }
 
@@ -206,6 +238,8 @@ private:
     SbusParser sbus;
     CrsfParser crsf;
     GhstParser ghst;
+    FportParser fport;
+    SpektrumParser spektrum;
 
     RcChannelState state;
 
@@ -215,6 +249,19 @@ private:
     bool portReady = false;
     uint32_t goodFrames = 0;
     uint8_t throttleChannel = Channels::THROTTLE;
+    bool spektrumAetr = true;
+
+    void acceptSpektrum()
+    {
+        const uint16_t* raw = spektrum.values();
+        if (!spektrumAetr) return accept(raw, false);
+        uint16_t aetr[SpektrumParser::CHANNELS];
+        for (uint8_t i = 0; i < SpektrumParser::CHANNELS; ++i) aetr[i] = raw[i];
+        aetr[0] = raw[1];   // крен
+        aetr[1] = raw[2];   // тангаж
+        aetr[2] = raw[0];   // газ
+        accept(aetr, false);
+    }
 
     void accept(const uint16_t* values, bool receiverFailsafe)
     {

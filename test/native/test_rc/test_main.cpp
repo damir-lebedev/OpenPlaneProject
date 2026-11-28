@@ -6,6 +6,7 @@
 // Запуск: pio test -e native -f native/test_rc
 // ============================================================
 
+#include <vector>
 #include <Arduino.h>
 #include <unity.h>
 
@@ -749,6 +750,314 @@ void test_ghst_frame_split_across_reads_is_assembled()
     TEST_ASSERT_EQUAL_UINT16(1252, receiver.getState().get(Channels::AILERON));
 }
 
+// ------------------------------------------------------------
+// RcReceiver: FPort (FrSky F.Port)
+// ------------------------------------------------------------
+
+namespace
+{
+// Кадр FPort: 0x7E, длина, тип, данные, CRC (с заменой 0x7E/0x7D), 0x7E.
+std::string fportFrame(uint8_t type, const std::string& payload, bool corruptCrc = false)
+{
+    std::string body(1, static_cast<char>(payload.size() + 1));
+    body.push_back(static_cast<char>(type));
+    body += payload;
+    uint8_t crc = FportParser::crc(reinterpret_cast<const uint8_t*>(body.data()), static_cast<uint8_t>(body.size()));
+    if (corruptCrc) crc ^= 0x5A;
+    body.push_back(static_cast<char>(crc));
+
+    std::string frame(1, static_cast<char>(FportParser::DELIMITER));
+    for (char c : body)
+    {
+        const uint8_t b = static_cast<uint8_t>(c);
+        if (b == FportParser::DELIMITER || b == FportParser::ESCAPE)
+        {
+            frame.push_back(static_cast<char>(FportParser::ESCAPE));
+            frame.push_back(static_cast<char>(b ^ FportParser::ESCAPE_XOR));
+        }
+        else frame.push_back(c);
+    }
+    frame.push_back(static_cast<char>(FportParser::DELIMITER));
+    return frame;
+}
+
+std::string fportChannels(const RcChannels& rc, uint8_t flags = 0, uint8_t rssi = 90, bool corruptCrc = false)
+{
+    std::string payload = packed11(rc);
+    payload.push_back(static_cast<char>(flags));
+    payload.push_back(static_cast<char>(rssi));
+    return fportFrame(FportParser::TYPE_CONTROL, payload, corruptCrc);
+}
+}  // namespace
+
+void test_fport_opens_inverted_uart_8n1_at_115200()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::FPORT);
+    receiver.begin();
+    TEST_ASSERT_EQUAL_UINT32(115200, uart.baud);
+    TEST_ASSERT_TRUE(uart.format == UartFormat::INVERTED_8N1);
+    TEST_ASSERT_TRUE(receiver.isPortReady());
+    TEST_ASSERT_EQUAL_STRING("FPort", receiver.getProtocolName());
+    TEST_ASSERT_EQUAL_INT16(-1, receiver.getLinkQuality());
+
+    FakeUart plain;
+    plain.supportsSbus = false;   // UART без инверсии
+    RcReceiver noInvert(plain, Config::RxProtocol::FPORT);
+    noInvert.begin();
+    TEST_ASSERT_FALSE(noInvert.isPortReady());
+}
+
+void test_fport_crc_matches_frsky_example()
+{
+    // сумма с переносом: 0xFF + 0x02 = 0x101 → 0x02; CRC = 0xFF − 0x02
+    const uint8_t data[2] = { 0xFF, 0x02 };
+    TEST_ASSERT_EQUAL_HEX8(0xFD, FportParser::crc(data, 2));
+    const uint8_t none[1] = { 0x00 };
+    TEST_ASSERT_EQUAL_HEX8(0xFF, FportParser::crc(none, 1));
+}
+
+void test_fport_decodes_channels_rssi_and_stuffed_bytes()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::FPORT);
+    receiver.begin();
+
+    RcChannels rc;
+    rc.set(Channels::AILERON, 1100).set(Channels::ELEVATOR, 1900).set(Channels::THROTTLE, 1300)
+      .set(Channels::RUDDER, 1600).set(Channels::ARM, 2000).set(9, 1200);
+    // RSSI 0x7D (125 → 100 %) и флаги дают в кадре байты для замены
+    const std::string frame = fportChannels(rc, 0, 0x7D);
+    TEST_ASSERT_TRUE(frame.find('\x7D') != std::string::npos);
+    uart.push(frame);
+    receiver.update();
+
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getGoodFrameCount());
+    TEST_ASSERT_FALSE(receiver.isSignalLost());
+    TEST_ASSERT_EQUAL_UINT16(1100, receiver.getState().get(Channels::AILERON));
+    TEST_ASSERT_EQUAL_UINT16(1900, receiver.getState().get(Channels::ELEVATOR));
+    TEST_ASSERT_EQUAL_UINT16(1300, receiver.getState().get(Channels::THROTTLE));
+    TEST_ASSERT_EQUAL_UINT16(1600, receiver.getState().get(Channels::RUDDER));
+    TEST_ASSERT_EQUAL_UINT16(2000, receiver.getState().get(Channels::ARM));
+    TEST_ASSERT_EQUAL_UINT16(1200, receiver.getState().get(9));
+    TEST_ASSERT_EQUAL_INT16(100, receiver.getLinkQuality());
+}
+
+void test_fport_failsafe_flag_means_link_lost()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::FPORT);
+    receiver.begin();
+
+    RcChannels rc;
+    rc.set(Channels::THROTTLE, 1100);
+    uart.push(fportChannels(rc));
+    receiver.update();
+    TEST_ASSERT_FALSE(receiver.isSignalLost());
+
+    uart.push(fportChannels(rc, FportParser::FLAG_FAILSAFE, 0));
+    receiver.update();
+    TEST_ASSERT_TRUE(receiver.isFailsafeReported());
+    TEST_ASSERT_FALSE(receiver.isFrameTimeout());
+
+    // «кадр потерян» — не failsafe
+    uart.push(fportChannels(rc, FportParser::FLAG_FRAME_LOST, 60));
+    receiver.update();
+    TEST_ASSERT_FALSE(receiver.isSignalLost());
+}
+
+void test_fport_bad_crc_telemetry_request_and_shared_delimiters()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::FPORT);
+    receiver.begin();
+
+    RcChannels good;
+    good.set(Channels::ELEVATOR, 1752).set(Channels::THROTTLE, 1100);
+    RcChannels noisy;
+    noisy.set(Channels::ELEVATOR, 1900).set(Channels::THROTTLE, 1100);
+    // запрос телеметрии (тип 0x01, длина 8) — пропускается
+    const std::string poll = fportFrame(0x01, std::string("\x10\x00\x00\x00\x00\x00\x00", 7));
+    std::string second = fportChannels(good);
+    second.erase(0, 1);   // кадры делят разделитель: …0x7E 0x19 …
+    uart.push(std::string("\x55\x7E\x7E", 3) + poll + fportChannels(noisy, 0, 90, true) + fportChannels(good) + second);
+    receiver.update();
+
+    TEST_ASSERT_EQUAL_UINT32(2, receiver.getGoodFrameCount());
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getBadFrameCount());
+    TEST_ASSERT_EQUAL_UINT16(1752, receiver.getState().get(Channels::ELEVATOR));
+}
+
+void test_fport_frame_split_across_reads_is_assembled()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::FPORT);
+    receiver.begin();
+
+    RcChannels rc;
+    rc.set(Channels::AILERON, 1252).set(Channels::THROTTLE, 1100);
+    const std::string frame = fportChannels(rc);
+    uart.push(frame.substr(0, 9));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(0, receiver.getGoodFrameCount());
+    uart.push(frame.substr(9));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getGoodFrameCount());
+    TEST_ASSERT_EQUAL_UINT16(1252, receiver.getState().get(Channels::AILERON));
+}
+
+// ------------------------------------------------------------
+// RcReceiver: Spektrum DSM2 / DSMX (спутник)
+// ------------------------------------------------------------
+
+namespace
+{
+// Кадр спутника: 2 байта заголовка и 7 слов (канал, значение), старший байт первым.
+// channels — номера каналов Spektrum (0 — газ, 1 — крен, 2 — тангаж, 3 — рыскание, …).
+std::string spekFrame(const std::vector<std::pair<uint8_t, uint16_t>>& channels, bool wide = true)
+{
+    std::string frame("\x00", 1);
+    frame.push_back(static_cast<char>(wide ? 0xB2 : 0x01));
+    for (uint8_t i = 0; i < 7; ++i)
+    {
+        uint16_t word = 0xFFFF;
+        if (i < channels.size())
+        {
+            const uint16_t us = channels[i].second;
+            const uint16_t raw = static_cast<uint16_t>(wide ? (us - 988) * 2 : us - 988);
+            word = static_cast<uint16_t>((channels[i].first << (wide ? 11 : 10)) | raw);
+        }
+        frame.push_back(static_cast<char>(word >> 8));
+        frame.push_back(static_cast<char>(word & 0xFF));
+    }
+    return frame;
+}
+}  // namespace
+
+void test_spektrum_opens_uart_8n1_at_115200()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SPEK2048);
+    receiver.begin();
+    TEST_ASSERT_EQUAL_UINT32(115200, uart.baud);
+    TEST_ASSERT_TRUE(uart.format == UartFormat::STANDARD_8N1);
+    TEST_ASSERT_EQUAL_STRING("SPEK2048", receiver.getProtocolName());
+
+    SpektrumParser wide(true);
+    TEST_ASSERT_EQUAL_UINT16(988, wide.toMicros(0));
+    TEST_ASSERT_EQUAL_UINT16(1500, wide.toMicros(1024));
+    TEST_ASSERT_EQUAL_UINT16(2011, wide.toMicros(2047));
+    SpektrumParser narrow(false);
+    TEST_ASSERT_EQUAL_UINT16(1500, narrow.toMicros(512));
+    TEST_ASSERT_EQUAL_UINT16(2011, narrow.toMicros(1023));
+}
+
+// 2048: каналов больше семи — два кадра; принимаются только со второго.
+void test_spektrum_2048_waits_for_second_frame_then_updates_all_channels()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SPEK2048);
+    receiver.setSpektrumAetr(false);
+    receiver.begin();
+
+    uart.push(spekFrame({ { 0, 1100 }, { 1, 1300 }, { 2, 1900 }, { 3, 1600 }, { 4, 2000 }, { 5, 1200 }, { 6, 1400 } }));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(0, receiver.getGoodFrameCount());
+    TEST_ASSERT_TRUE(receiver.isSignalLost());
+
+    fake::advanceMs(11);
+    uart.push(spekFrame({ { 0, 1100 }, { 1, 1300 }, { 7, 1700 }, { 8, 1800 }, { 9, 1250 } }));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getGoodFrameCount());
+    TEST_ASSERT_FALSE(receiver.isSignalLost());
+    TEST_ASSERT_EQUAL_UINT16(1100, receiver.getState().get(0));
+    TEST_ASSERT_EQUAL_UINT16(1300, receiver.getState().get(1));
+    TEST_ASSERT_EQUAL_UINT16(1900, receiver.getState().get(2));
+    TEST_ASSERT_EQUAL_UINT16(1600, receiver.getState().get(3));
+    TEST_ASSERT_EQUAL_UINT16(2000, receiver.getState().get(4));
+    TEST_ASSERT_EQUAL_UINT16(1200, receiver.getState().get(5));
+    TEST_ASSERT_EQUAL_UINT16(1400, receiver.getState().get(6));
+    TEST_ASSERT_EQUAL_UINT16(1700, receiver.getState().get(7));
+    TEST_ASSERT_EQUAL_UINT16(1800, receiver.getState().get(8));
+    TEST_ASSERT_EQUAL_UINT16(1250, receiver.getState().get(9));
+}
+
+void test_spektrum_1024_uses_ten_bit_values()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SPEK1024);
+    receiver.setSpektrumAetr(false);
+    receiver.begin();
+
+    const std::string frame = spekFrame({ { 0, 1100 }, { 1, 1500 }, { 2, 2000 }, { 5, 1700 } }, false);
+    uart.push(frame);
+    fake::advanceMs(22);
+    receiver.update();
+    uart.push(frame);
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getGoodFrameCount());
+    TEST_ASSERT_EQUAL_UINT16(1100, receiver.getState().get(0));
+    TEST_ASSERT_EQUAL_UINT16(1500, receiver.getState().get(1));
+    TEST_ASSERT_EQUAL_UINT16(2000, receiver.getState().get(2));
+    TEST_ASSERT_EQUAL_UINT16(1700, receiver.getState().get(5));
+}
+
+// Обрывок кадра (пауза дольше 5 мс посреди кадра) отбрасывается, следующий кадр — целый.
+void test_spektrum_gap_resynchronises_frames()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SPEK2048);
+    receiver.setSpektrumAetr(false);
+    receiver.begin();
+
+    const std::string frame = spekFrame({ { 0, 1100 }, { 1, 1250 } });
+    uart.push(frame + frame);
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getGoodFrameCount());
+
+    uart.push(frame.substr(0, 5));
+    receiver.update();
+    fake::advanceMs(11);
+    uart.push(spekFrame({ { 0, 1100 }, { 1, 1777 } }));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(2, receiver.getGoodFrameCount());
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getBadFrameCount());
+    TEST_ASSERT_EQUAL_UINT16(1777, receiver.getState().get(1));
+}
+
+// Самолёт: TAER спутника → AETR (газ — CH3, как у всех приёмников).
+void test_spektrum_reorders_taer_to_aetr_for_plane()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SPEK2048);
+    receiver.begin();
+
+    const std::string frame = spekFrame({ { 0, 1100 }, { 1, 1300 }, { 2, 1900 }, { 3, 1600 }, { 4, 2000 } });
+    uart.push(frame + frame);
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getGoodFrameCount());
+    TEST_ASSERT_EQUAL_UINT16(1300, receiver.getState().get(Channels::AILERON));
+    TEST_ASSERT_EQUAL_UINT16(1900, receiver.getState().get(Channels::ELEVATOR));
+    TEST_ASSERT_EQUAL_UINT16(1100, receiver.getState().get(Channels::THROTTLE));
+    TEST_ASSERT_EQUAL_UINT16(1600, receiver.getState().get(Channels::RUDDER));
+    TEST_ASSERT_EQUAL_UINT16(2000, receiver.getState().get(4));
+}
+
+void test_spektrum_silence_is_link_lost()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SPEK2048);
+    receiver.begin();
+
+    const std::string frame = spekFrame({ { 0, 1100 } });
+    uart.push(frame + frame);
+    receiver.update();
+    TEST_ASSERT_FALSE(receiver.isSignalLost());
+    fake::advanceMs(600);
+    receiver.update();
+    TEST_ASSERT_TRUE(receiver.isFrameTimeout());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -791,5 +1100,17 @@ int main()
     RUN_TEST(test_ghst_zero_link_quality_means_link_lost);
     RUN_TEST(test_ghst_bad_crc_other_frames_and_garbage_are_skipped);
     RUN_TEST(test_ghst_frame_split_across_reads_is_assembled);
+    RUN_TEST(test_fport_opens_inverted_uart_8n1_at_115200);
+    RUN_TEST(test_fport_crc_matches_frsky_example);
+    RUN_TEST(test_fport_decodes_channels_rssi_and_stuffed_bytes);
+    RUN_TEST(test_fport_failsafe_flag_means_link_lost);
+    RUN_TEST(test_fport_bad_crc_telemetry_request_and_shared_delimiters);
+    RUN_TEST(test_fport_frame_split_across_reads_is_assembled);
+    RUN_TEST(test_spektrum_opens_uart_8n1_at_115200);
+    RUN_TEST(test_spektrum_2048_waits_for_second_frame_then_updates_all_channels);
+    RUN_TEST(test_spektrum_1024_uses_ten_bit_values);
+    RUN_TEST(test_spektrum_gap_resynchronises_frames);
+    RUN_TEST(test_spektrum_reorders_taer_to_aetr_for_plane);
+    RUN_TEST(test_spektrum_silence_is_link_lost);
     return UNITY_END();
 }

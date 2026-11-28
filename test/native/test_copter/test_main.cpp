@@ -8195,6 +8195,27 @@ void test_msp_beeper_config()
     m.params.resetAll();
 }
 
+// serialrx_provider в MSP_RX_CONFIG — номерами BF (SPEK1024 0, SPEK2048 1, SBUS 2, IBUS 7, CRSF 9, FPORT 12, GHST 14).
+void test_msp_rx_config_provider_uses_bf_numbers()
+{
+    MspBench m;
+    const uint8_t bf[] = { 7, 2, 9, 14, 12, 0, 1 };
+    for (uint8_t ours = 0; ours < 7; ++ours)
+    {
+        m.params.setValue(PARAM_SERIALRX_PROVIDER, 0, ours);
+        TEST_ASSERT_EQUAL_UINT8(bf[ours], m.get(44)[0]);
+    }
+    std::vector<uint8_t> payload = m.get(44);
+    std::vector<uint8_t> p;
+    payload[0] = 12;
+    TEST_ASSERT_TRUE(m.ask(45, payload, p));
+    TEST_ASSERT_EQUAL_FLOAT(4.0f, m.params.value(PARAM_SERIALRX_PROVIDER));
+    payload[0] = 3;   // SUMD — не умеем: протокол не меняется
+    TEST_ASSERT_TRUE(m.ask(45, payload, p));
+    TEST_ASSERT_EQUAL_FLOAT(4.0f, m.params.value(PARAM_SERIALRX_PROVIDER));
+    m.params.resetAll();
+}
+
 namespace
 {
     // Кадр CRSF с пульта: 0xC8 длина тип 0xC8 0xEA состояние данные… CRC.
@@ -12010,6 +12031,7 @@ int main()
     RUN_TEST(test_stick_arming_without_arm_switch);
     RUN_TEST(test_cli_beeper_and_beacon);
     RUN_TEST(test_msp_beeper_config);
+    RUN_TEST(test_msp_rx_config_provider_uses_bf_numbers);
     RUN_TEST(test_crsf_msp_from_radio);
     RUN_TEST(test_crsf_msp_param_by_name_and_tx_model);
     RUN_TEST(test_osd_menu_by_sticks);
