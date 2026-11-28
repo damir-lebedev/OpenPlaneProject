@@ -8,6 +8,7 @@
 #include <EEPROM.h>
 #pragma GCC diagnostic pop
 
+#include "config/Config.h"
 #include "storage/KeyValueStore.h"
 
 // ============================================================
@@ -29,6 +30,10 @@
 // STM32F405 — сектор 11 (128 КБ с 0x080E0000), банк у F405 один: пока
 // сектор стирается (1–2 с), процессор стоит целиком. Поэтому на F405
 // service() вызывается только без ARM (src/stm32/main_copter.cpp).
+//
+// На F405 буфер отложенной записи (staged) — в CCM (Config::F405_CCM_SETTINGS_*):
+// в основных 128 КБ вместе с образом KeyValueStore и буфером эмуляции он
+// съедал кучу SD-ящику (P57r). DMA его не касается — только memcpy.
 //
 // Пропадёт питание посреди записи — CRC образа не сойдётся, и при
 // следующем включении настройки будут по умолчанию (калибровки
@@ -107,7 +112,12 @@ public:
 
 private:
 
+#if defined(STM32F4xx) && defined(__arm__)
+    static_assert(KeyValueStore::CAPACITY <= Config::F405_CCM_SETTINGS_BYTES, "буфер настроек в CCM меньше хранилища");
+    uint8_t* const staged = reinterpret_cast<uint8_t*>(Config::F405_CCM_SETTINGS_BASE);
+#else
     uint8_t staged[KeyValueStore::CAPACITY] = {};
+#endif
     size_t stagedSize = 0;
     volatile bool pending = false;
     uint32_t flushes = 0;

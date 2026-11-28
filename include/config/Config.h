@@ -1414,17 +1414,23 @@ namespace Config
     // иногда длится десятки мс, при чистке внутри карты — до сотни).
     constexpr uint32_t BLACKBOX_RING_STM32_BYTES = 384UL * 1024;
 
-    // STM32F405: очередь — в CCM RAM (64 КБ, main_copter.cpp): ~0.7 с потока
-    // коптера при 1/1 — флеш пишет страницу за доли мс, запаса хватает.
+    // STM32F405: очередь — в CCM RAM (64 КБ, main_copter.cpp): ~0.5 с потока
+    // коптера при 1/1 — флеш пишет страницу за доли мс, запаса хватает;
+    // SD-карта (SpeedyBee F405 V3/V4) пишет 1/2 — ~3 с на задержки карты.
+    // За очередью — буфер отложенной записи настроек (Stm32FlashStorage,
+    // 8 КБ): в основных 128 КБ на SpeedyBee с SD не оставалось кучи (P57r).
     // Остаток CCM — стеки задач (F405_CCM_STACKS_*): в основных 128 КБ
     // после статики их не помещалось, задачи не создавались и прошивка
     // молчала (стол, GETFUN F405V3, 2026-11-16).
-    constexpr uint32_t BLACKBOX_RING_F405_BYTES = 40UL * 1024;
+    constexpr uint32_t BLACKBOX_RING_F405_BYTES = 32UL * 1024;
     constexpr uint32_t F405_CCM_BASE = 0x10000000UL;
-    constexpr uint32_t F405_CCM_STACKS_BASE = 0x1000A000UL;   // сразу за очередью ящика
+    constexpr uint32_t F405_CCM_SETTINGS_BASE = 0x10008000UL;   // сразу за очередью ящика
+    constexpr uint32_t F405_CCM_SETTINGS_BYTES = 8UL * 1024;    // = KeyValueStore::CAPACITY (проверка — Stm32FlashStorage.h)
+    constexpr uint32_t F405_CCM_STACKS_BASE = 0x1000A000UL;     // сразу за буфером настроек
     // до конца CCM без последнего килобайта: там метка загрузчика DFU (bootloader.cpp)
     constexpr uint32_t F405_CCM_STACKS_BYTES = 23UL * 1024;
-    static_assert(F405_CCM_STACKS_BASE == F405_CCM_BASE + BLACKBOX_RING_F405_BYTES, "стеки — сразу за очередью ящика");
+    static_assert(F405_CCM_SETTINGS_BASE == F405_CCM_BASE + BLACKBOX_RING_F405_BYTES, "настройки — сразу за очередью ящика");
+    static_assert(F405_CCM_STACKS_BASE == F405_CCM_SETTINGS_BASE + F405_CCM_SETTINGS_BYTES, "стеки — сразу за буфером настроек");
     static_assert(F405_CCM_STACKS_BASE + F405_CCM_STACKS_BYTES <= F405_CCM_BASE + 63UL * 1024, "последний КБ CCM — метка DFU");
 
     // STM32H743: файл на карте и потолок его используемой части. Время

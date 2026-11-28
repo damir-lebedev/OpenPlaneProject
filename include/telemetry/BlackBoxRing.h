@@ -80,7 +80,7 @@ public:
 
     // Предзапись: выбросить записи старше maxAgeUs (по t_us записи) и
     // старые, пока свободно меньше keepFree байт. Это не потери: очередь
-    // меньше предзаписи (F405 — 40 КБ, ~1.2 с) — предзапись просто короче.
+    // меньше предзаписи (F405 — 32 КБ, ~1 с) — предзапись просто короче.
     void trimOlderThan(uint32_t nowUs, uint32_t maxAgeUs, uint32_t keepFree = 0)
     {
         if (keepFree > capacity) keepFree = capacity;

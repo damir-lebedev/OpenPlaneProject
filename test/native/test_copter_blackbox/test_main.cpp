@@ -876,7 +876,7 @@ void test_spi_sd_card_releases_shared_bus_while_busy()
     TEST_ASSERT_TRUE(std::equal(back.begin(), back.begin() + 512, blocks.begin()));
 }
 
-// Предзапись длиннее очереди (F405: 40 КБ на ~1.2 с): в покое старые записи
+// Предзапись длиннее очереди (F405: 32 КБ на ~1 с): в покое старые записи
 // уходят молча, место под такт остаётся — «потеряно записей» не растёт.
 void test_ring_preroll_trim_keeps_headroom_without_drops()
 {

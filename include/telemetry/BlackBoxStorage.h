@@ -391,7 +391,11 @@ private:
     uint32_t pageSize = BlackBoxFormat::PAGE_SIZE;   // единица записи области (writeUnit)
     bool sectorBroken = false;                        // запись в открытый сектор не удалась
 
-    uint8_t scratch[BlackBoxFormat::SECTOR_SIZE] = {};
+    // Кусок для проверки «сектор стёрт»: 512 байт (блок SD-карты), а не весь
+    // сектор 4 КБ — на F405 с SD-слотом (SpeedyBee V3/V4) ОЗУ не хватало (P57r).
+    static constexpr uint32_t SCRATCH_BYTES = 512;
+    static_assert(BlackBoxFormat::SECTOR_SIZE % SCRATCH_BYTES == 0, "сектор — целое число кусков проверки");
+    uint8_t scratch[SCRATCH_BYTES] = {};
     std::vector<uint8_t> validMap;   // бит на сектор: заголовок настоящий (только внутри begin())
 
     static uint32_t min32(uint32_t a, uint32_t b) { return a < b ? a : b; }
@@ -582,8 +586,11 @@ private:
     {
         for (uint32_t k = 0; k < count; ++k)
         {
-            if (!flash.read((first + k) * BlackBoxFormat::SECTOR_SIZE, scratch, sizeof(scratch))) return false;
-            if (!std::all_of(std::begin(scratch), std::end(scratch), [](uint8_t b) { return b == 0xFF; })) return false;
+            for (uint32_t at = 0; at < BlackBoxFormat::SECTOR_SIZE; at += SCRATCH_BYTES)
+            {
+                if (!flash.read((first + k) * BlackBoxFormat::SECTOR_SIZE + at, scratch, sizeof(scratch))) return false;
+                if (!std::all_of(std::begin(scratch), std::end(scratch), [](uint8_t b) { return b == 0xFF; })) return false;
+            }
         }
         return true;
     }
