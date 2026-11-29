@@ -1362,6 +1362,19 @@ namespace Config
     constexpr float BATT_AMPS_PER_VOLT = 0.0f;  // @unit(А/В) @range(0, 400)
     constexpr float BATT_AMPS_OFFSET_V = 0.0f;  // @unit(В) @range(0, 3.3)
 
+    // Низкая батарея: банок BATT_CELLS (0 — сама по напряжению при
+    // подключении), на банку ниже BATT_WARN_CELL_V 5 с подряд — WARN (пищалка
+    // двойным писком, OLED, MAVLink), ниже BATT_CRIT_CELL_V — CRIT (частый
+    // писк и BATT_CRIT_ACTION в воздухе: RTH — домой, без GPS и дома только
+    // пищит; LAND — посадка AUTO_LAND; NONE — только пищит). Тревога держится
+    // до отключения батареи; тумблер режима после неё снова в руках пилота.
+    // Порог 0 — ступень выключена.
+    constexpr uint8_t BATT_CELLS = 0;  // @range(0, 12)
+    constexpr float BATT_WARN_CELL_V = 3.5f;  // @unit(В) @range(0, 4.2)
+    constexpr float BATT_CRIT_CELL_V = 3.3f;  // @unit(В) @range(0, 4.0)
+    enum class BattCritAction : uint8_t { NONE, RTH, LAND };
+    constexpr BattCritAction BATT_CRIT_ACTION = BattCritAction::RTH;  // @needs(gps)
+
     // Огни/фара на выходе LIGHT (Config::PIN_LIGHT, control/LightController.h).
     // OFF — не горят, ON — постоянно, DIM — постоянно вполсилы (LIGHT_DIM_PCT),
     // STROBE — авиационный строб (двойная вспышка раз в секунду), STATUS —

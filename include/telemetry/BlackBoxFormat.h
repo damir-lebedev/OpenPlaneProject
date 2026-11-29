@@ -267,6 +267,10 @@ namespace BlackBoxFormat
         uint32_t tUs;
         uint16_t vbatMv;        // напряжение батареи (делитель пересчитан)
         uint16_t currentMv;     // выход датчика тока (делитель пересчитан)
+        uint16_t currentCa;     // ток, 0,01 А (control/BatteryMonitor.h; без датчика — 0)
+        uint16_t mah;           // израсходовано с включения
+        uint8_t cells;          // банок (0 — не определено)
+        uint8_t alarm;          // 0 OK, 1 WARN, 2 CRIT
     };
 
     // Биты CopterStateRecord::flags (имена — в INFO "bits.flags").
@@ -467,7 +471,7 @@ namespace BlackBoxFormat
     static_assert(schemaSize(AIR_FIELDS) == sizeof(AirRecord), "AIR: схема != struct");
     static_assert(schemaSize(NAV_FIELDS) == sizeof(NavRecord), "NAV: схема != struct");
     constexpr const char* POWER_FIELDS =
-        "t_us:I vbat_v:H/1000 current_sensor_v:H/1000";
+        "t_us:I vbat_v:H/1000 current_sensor_v:H/1000 amps:H/100 mah:H cells:B batt_alarm:B";
 
     static_assert(schemaSize(SYS_FIELDS) == sizeof(SysRecord), "SYS: схема != struct");
 

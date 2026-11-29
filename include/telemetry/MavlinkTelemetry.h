@@ -209,7 +209,7 @@ private:
         uint32_t nextMs;
     };
 
-    static constexpr uint8_t STREAM_COUNT = 10;
+    static constexpr uint8_t STREAM_COUNT = 11;
 
     struct TextEntry
     {
@@ -237,6 +237,7 @@ private:
         { Mavlink::Msg::SERVO_OUTPUT_RAW, 500, 0 },
         { Mavlink::Msg::NAV_CONTROLLER_OUTPUT, 500, 0 },
         { Mavlink::Msg::HOME_POSITION, 5000, 0 },
+        { Mavlink::Msg::BATTERY_STATUS, 1000, 0 },
     };
 
     TextEntry texts[TEXT_QUEUE];
@@ -295,6 +296,7 @@ private:
             case Mavlink::Msg::GLOBAL_POSITION_INT: return sendGlobalPosition(now);
             case Mavlink::Msg::VFR_HUD: return sendVfrHud();
             case Mavlink::Msg::SYS_STATUS: return sendSysStatus();
+            case Mavlink::Msg::BATTERY_STATUS: return sendBatteryStatus();
             case Mavlink::Msg::GPS_RAW_INT: return sendGpsRaw();
             case Mavlink::Msg::RC_CHANNELS: return sendRcChannels(now);
             case Mavlink::Msg::SERVO_OUTPUT_RAW: return sendServoOutputs();
@@ -442,16 +444,55 @@ private:
             load = static_cast<uint16_t>(permille > 1000 ? 1000 : permille);
         }
 
+        // Батарея (control/BatteryMonitor.h): CRIT — датчик «неисправен»
+        // (BATTERY 0x2000000), так QGC/Mission Planner показывают тревогу.
+        const BatteryMonitor* batt = controller.getBattery();
+        const bool haveBatt = batt && batt->present();
+        uint16_t voltageMv = UINT16_MAX;
+        int16_t currentCa = -1;
+        if (haveBatt)
+        {
+            present |= 0x2000000;
+            if (batt->alarm() != BatteryMonitor::Alarm::CRIT) health |= 0x2000000;
+            voltageMv = static_cast<uint16_t>(fminf(batt->volts() * 1000.0f, 65534.0f));
+            if (batt->hasCurrentSensor()) currentCa = static_cast<int16_t>(fminf(batt->amps() * 100.0f, 32767.0f));
+        }
+
         Mavlink::Payload p;
         p.u32(present).u32(present).u32(health)
          .u16(load)
-         .u16(UINT16_MAX)       // напряжение не измеряется
-         .i16(-1)               // ток не измеряется
+         .u16(voltageMv)        // нет батареи — UINT16_MAX
+         .i16(currentCa)        // нет датчика тока — -1
          .u16(0)                // drop_rate_comm
          .u16(static_cast<uint16_t>(parser.badCrcCount() > UINT16_MAX ? UINT16_MAX : parser.badCrcCount()))
          .u16(0).u16(0).u16(0).u16(0)
          .i8(-1);               // остаток батареи неизвестен
         return send(Mavlink::Msg::SYS_STATUS, p);
+    }
+
+    // BATTERY_STATUS: одна батарея, напряжение целиком в voltages[0], ток и
+    // мА·ч (без датчика — -1), charge_state по тревоге (расширение v2).
+    bool sendBatteryStatus()
+    {
+        const BatteryMonitor* batt = controller.getBattery();
+        if (!batt || !batt->present()) return false;
+        const bool amps = batt->hasCurrentSensor();
+        const BatteryMonitor::Alarm alarm = batt->alarm();
+
+        Mavlink::Payload p;
+        p.i32(amps ? static_cast<int32_t>(batt->mah()) : -1)    // current_consumed, мА·ч
+         .i32(-1)                                               // energy_consumed
+         .i16(INT16_MAX);                                       // температуры нет
+        p.u16(static_cast<uint16_t>(fminf(batt->volts() * 1000.0f, 65534.0f)));
+        for (uint8_t i = 1; i < 10; ++i) p.u16(UINT16_MAX);
+        p.i16(amps ? static_cast<int16_t>(fminf(batt->amps() * 100.0f, 32767.0f)) : -1)
+         .u8(0)                 // id
+         .u8(1)                 // MAV_BATTERY_FUNCTION_ALL
+         .u8(1)                 // MAV_BATTERY_TYPE_LIPO
+         .i8(-1)                // остаток неизвестен (ёмкость не задана)
+         .i32(0)                // time_remaining — не считаем
+         .u8(alarm == BatteryMonitor::Alarm::CRIT ? 3 : alarm == BatteryMonitor::Alarm::WARN ? 2 : 1);
+        return send(Mavlink::Msg::BATTERY_STATUS, p);
     }
 
     bool sendGpsRaw()

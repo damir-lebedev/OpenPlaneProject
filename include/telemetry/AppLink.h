@@ -264,6 +264,8 @@ public:
             w.add(",\"vb\":%.2f,\"vbu\":%.3f", battery->volts(), battery->rawVolts());
             w.add(",\"cv\":%.3f,\"ia\":%.2f,\"mah\":%.0f,\"isens\":%s", battery->sensorVolts(), battery->amps(),
                   battery->mah(), battery->hasCurrentSensor() ? "true" : "false");
+            w.add(",\"cells\":%u,\"bst\":\"%s\"", static_cast<unsigned>(battery->cells()),
+                  BatteryMonitor::name(battery->alarm()));
         }
         if (controller.getBeeper().isTesting()) w.add(",\"beep\":true");
         w.add(",\"hz\":%u}\n", loopStats ? static_cast<unsigned>(loopStats->hz) : 0u);

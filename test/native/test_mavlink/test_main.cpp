@@ -432,6 +432,43 @@ void test_attitude_position_and_hud_values()
     TEST_ASSERT_EQUAL(200, status->u16(12));          // 400 мкс из 2 мс = 20%
 }
 
+void test_battery_in_sys_status_and_battery_status()
+{
+    Plane plane;
+    {
+        plane.run(1200);
+        const auto msgs = plane.take();
+        TEST_ASSERT_NULL(last(msgs, Mavlink::Msg::BATTERY_STATUS));   // батареи нет — не шлём
+        const Mavlink::Message* status = last(msgs, Mavlink::Msg::SYS_STATUS);
+        TEST_ASSERT_NOT_NULL(status);
+        TEST_ASSERT_EQUAL(UINT16_MAX, status->u16(14));
+    }
+
+    BatteryMonitor::Settings s;
+    s.ampsPerVolt = 10.0f;                       // 1,5 В на датчике = 15 А
+    BatteryMonitor batt(s);
+    for (uint32_t t = 0; t <= 7000; t += 100) batt.update(9600, 1500, t);   // 3S по 3,2 В
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::CRIT, batt.alarm());
+    plane.controller.setBattery(&batt);
+    plane.run(1200);
+    const auto msgs = plane.take();
+
+    const Mavlink::Message* status = last(msgs, Mavlink::Msg::SYS_STATUS);
+    TEST_ASSERT_NOT_NULL(status);
+    TEST_ASSERT_EQUAL_HEX32(0x2000000, status->u32(0) & 0x2000000);   // батарея есть
+    TEST_ASSERT_EQUAL_HEX32(0, status->u32(8) & 0x2000000);           // и в тревоге
+    TEST_ASSERT_EQUAL(9600, status->u16(14));
+    TEST_ASSERT_EQUAL(1500, static_cast<int16_t>(status->u16(16)));
+
+    const Mavlink::Message* bs = last(msgs, Mavlink::Msg::BATTERY_STATUS);
+    TEST_ASSERT_NOT_NULL(bs);
+    TEST_ASSERT_EQUAL(9600, bs->u16(10));                             // voltages[0]
+    TEST_ASSERT_EQUAL(UINT16_MAX, bs->u16(12));
+    TEST_ASSERT_EQUAL(1500, static_cast<int16_t>(bs->u16(30)));       // ток, 0,01 А
+    TEST_ASSERT_EQUAL(1, bs->u8(34));                                 // LIPO
+    TEST_ASSERT_EQUAL(3, bs->u8(40));                                 // CHARGE_STATE_CRITICAL
+}
+
 void test_lost_link_and_sensor_faults_are_visible()
 {
     Plane plane;
@@ -709,6 +746,7 @@ int main(int, char**)
     RUN_TEST(test_streams_have_expected_rates);
     RUN_TEST(test_heartbeat_reports_mode_and_arming);
     RUN_TEST(test_attitude_position_and_hud_values);
+    RUN_TEST(test_battery_in_sys_status_and_battery_status);
     RUN_TEST(test_lost_link_and_sensor_faults_are_visible);
     RUN_TEST(test_parameters_list_read_and_set);
     RUN_TEST(test_bad_parameter_values_are_rejected);

@@ -2,6 +2,7 @@
 #include <Arduino.h>
 
 #include "config/Config.h"
+#include "control/BatteryMonitor.h"
 
 // ============================================================
 // ПИЩАЛКА "ГДЕ САМОЛЁТ"
@@ -14,6 +15,10 @@
 // В воздухе (ARM) по потере связи не пищит: там работает failsafe,
 // а пищалка только разряжала бы батарею.
 //
+// Батарея (control/BatteryMonitor.h): WARN — двойной писк раз в 3 с,
+// CRIT — частый писк без перерыва (и в воздухе: пилот должен услышать на
+// посадке, а на земле — не забыть батарею).
+//
 // Проверка из Studio («beep test», только DISARM): три коротких писка.
 //
 // Пин — Config::PIN_BUZZER (через транзистор); на платах без него
@@ -24,7 +29,8 @@ class Beeper
 {
 public:
 
-    bool update(bool requested, bool armed, bool linkLost, uint32_t nowMs)
+    bool update(bool requested, bool armed, bool linkLost, uint32_t nowMs,
+                BatteryMonitor::Alarm battery = BatteryMonitor::Alarm::NONE)
     {
         if (linkLost && !armed)
         {
@@ -43,9 +49,14 @@ public:
             if (t < TEST_BEEPS * 2 * TEST_HALF_MS) return (t / TEST_HALF_MS) % 2 == 0;
             testing = false;
         }
-        if (!requested && !lostModel) return false;
-
-        return (nowMs / HALF_PERIOD_MS) % 2 == 0;
+        if (battery == BatteryMonitor::Alarm::CRIT) return (nowMs / CRIT_HALF_MS) % 2 == 0;
+        if (requested || lostModel) return (nowMs / HALF_PERIOD_MS) % 2 == 0;
+        if (battery == BatteryMonitor::Alarm::WARN)
+        {
+            const uint32_t t = nowMs % WARN_PERIOD_MS;
+            return t < WARN_BEEP_MS || (t >= 2 * WARN_BEEP_MS && t < 3 * WARN_BEEP_MS);
+        }
+        return false;
     }
 
     bool isLostModel() const { return lostModel; }
@@ -63,6 +74,9 @@ public:
 
     static constexpr uint32_t TEST_HALF_MS = 150;
     static constexpr uint32_t TEST_BEEPS = 3;
+    static constexpr uint32_t CRIT_HALF_MS = 100;
+    static constexpr uint32_t WARN_PERIOD_MS = 3000;
+    static constexpr uint32_t WARN_BEEP_MS = 100;
 
 
 private:

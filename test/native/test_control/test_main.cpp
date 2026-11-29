@@ -1003,6 +1003,119 @@ void test_battery_current_offset_scale_and_mah()
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, n.sensorVolts());
 }
 
+void test_battery_detects_cells()
+{
+    TEST_ASSERT_EQUAL_UINT8(0, BatteryMonitor::detectCells(1.0f));
+    TEST_ASSERT_EQUAL_UINT8(1, BatteryMonitor::detectCells(4.2f));
+    TEST_ASSERT_EQUAL_UINT8(2, BatteryMonitor::detectCells(8.4f));
+    TEST_ASSERT_EQUAL_UINT8(3, BatteryMonitor::detectCells(12.6f));
+    TEST_ASSERT_EQUAL_UINT8(4, BatteryMonitor::detectCells(16.8f));
+    TEST_ASSERT_EQUAL_UINT8(4, BatteryMonitor::detectCells(13.2f));   // 4S уже на 3,3 В
+    TEST_ASSERT_EQUAL_UINT8(6, BatteryMonitor::detectCells(25.2f));
+    TEST_ASSERT_EQUAL_UINT8(12, BatteryMonitor::detectCells(80.0f));
+}
+
+// Пин battery, мВ, для заданных вольт на банку (делитель carrierBattery).
+static uint32_t pinForCell(float cellV, uint8_t cells, float divider)
+{
+    return static_cast<uint32_t>(cellV * cells / divider * 1000.0f + 0.5f);
+}
+
+static void feed(BatteryMonitor& b, uint32_t pinMv, uint32_t& t, uint32_t untilMs)
+{
+    for (; t <= untilMs; t += 100) b.update(pinMv, 300, t);
+}
+
+void test_battery_low_warn_crit_hold_and_latch()
+{
+    const BatteryMonitor::Settings s = carrierBattery();
+    const float d = s.voltDivider;
+    BatteryMonitor b(s);
+    uint32_t t = 0;
+    feed(b, pinForCell(4.15f, 3, d), t, 900);
+    TEST_ASSERT_EQUAL_UINT8(0, b.cells());                 // ещё секунда не прошла
+    feed(b, pinForCell(4.15f, 3, d), t, 1500);
+    TEST_ASSERT_EQUAL_UINT8(3, b.cells());
+    TEST_ASSERT_FLOAT_WITHIN(0.02f, 4.15f, b.cellVolts());
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::NONE, b.alarm());
+
+    // Просадка ниже CRIT на 2 с (полный газ) — не тревога.
+    feed(b, pinForCell(3.1f, 3, d), t, 3500);
+    feed(b, pinForCell(4.0f, 3, d), t, 6000);
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::NONE, b.alarm());
+
+    // 3,45 В на банку: WARN не раньше 5 с.
+    feed(b, pinForCell(3.45f, 3, d), t, 9000);
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::NONE, b.alarm());
+    feed(b, pinForCell(3.45f, 3, d), t, 13000);
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::WARN, b.alarm());
+    // 3,2 В — CRIT; газ сбросили, напряжение подросло — тревога держится.
+    feed(b, pinForCell(3.2f, 3, d), t, 20000);
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::CRIT, b.alarm());
+    feed(b, pinForCell(3.7f, 3, d), t, 25000);
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::CRIT, b.alarm());
+
+    // Сняли батарею — всё сброшено; новая 4S определяется заново.
+    feed(b, 50, t, 28000);
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::NONE, b.alarm());
+    TEST_ASSERT_EQUAL_UINT8(0, b.cells());
+    feed(b, pinForCell(4.1f, 4, d), t, 32000);
+    TEST_ASSERT_EQUAL_UINT8(4, b.cells());
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::NONE, b.alarm());
+}
+
+void test_battery_fixed_cells_and_disabled_thresholds()
+{
+    BatteryMonitor::Settings s = carrierBattery();
+    s.cells = 4;                    // банки заданы: 3S-напряжение 4S-батареи — это 3,1 В на банку
+    s.warnCellV = 0.0f;             // WARN выключен
+    BatteryMonitor b(s);
+    uint32_t t = 0;
+    feed(b, pinForCell(4.15f, 3, s.voltDivider), t, 1500);
+    TEST_ASSERT_EQUAL_UINT8(4, b.cells());
+    feed(b, pinForCell(4.15f, 3, s.voltDivider), t, 9000);
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::CRIT, b.alarm());   // 12,45 В / 4 = 3,11 В
+
+    s.cells = 0;
+    s.warnCellV = 3.5f;
+    s.critCellV = 0.0f;
+    BatteryMonitor w(s);
+    t = 0;
+    feed(w, pinForCell(3.0f, 3, s.voltDivider), t, 10000);
+    TEST_ASSERT_EQUAL(BatteryMonitor::Alarm::WARN, w.alarm());   // CRIT выключен — дальше WARN не идёт
+}
+
+void test_beeper_battery_patterns()
+{
+    using A = BatteryMonitor::Alarm;
+    // WARN: два писка по 100 мс раз в 3 с.
+    Beeper w;
+    uint32_t edges = 0, onMs = 0;
+    bool prev = false;
+    for (uint32_t t = 0; t < 6000; t += 10)
+    {
+        const bool on = w.update(false, true, false, t, A::WARN);
+        if (on) onMs += 10;
+        if (on && !prev) edges++;
+        prev = on;
+    }
+    TEST_ASSERT_EQUAL_UINT32(4, edges);
+    TEST_ASSERT_EQUAL_UINT32(400, onMs);
+    // CRIT: 5 Гц без перерыва, громче просьбы «где я».
+    Beeper c;
+    TEST_ASSERT_TRUE(c.update(true, false, false, 0, A::CRIT));
+    TEST_ASSERT_FALSE(c.update(true, false, false, 100, A::CRIT));
+    TEST_ASSERT_TRUE(c.update(true, false, false, 200, A::CRIT));
+    // Тумблер «где я» важнее WARN: 2 Гц, а не двойной писк.
+    Beeper r;
+    TEST_ASSERT_TRUE(r.update(true, false, false, 150, A::WARN));
+    TEST_ASSERT_FALSE(r.update(true, false, false, 300, A::WARN));
+    // Проверка из Studio — поверх всего.
+    Beeper p;
+    TEST_ASSERT_TRUE(p.startTest(false, 0));
+    TEST_ASSERT_FALSE(p.update(false, false, false, Beeper::TEST_HALF_MS + 10, A::CRIT));
+}
+
 void test_beeper_studio_test_three_beeps_only_disarmed()
 {
     Beeper b;
@@ -1075,5 +1188,9 @@ int main()
     RUN_TEST(test_battery_divider_trim_and_smoothing);
     RUN_TEST(test_battery_current_offset_scale_and_mah);
     RUN_TEST(test_beeper_studio_test_three_beeps_only_disarmed);
+    RUN_TEST(test_battery_detects_cells);
+    RUN_TEST(test_battery_low_warn_crit_hold_and_latch);
+    RUN_TEST(test_battery_fixed_cells_and_disabled_thresholds);
+    RUN_TEST(test_beeper_battery_patterns);
     return UNITY_END();
 }

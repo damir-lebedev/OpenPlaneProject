@@ -361,6 +361,8 @@ def summarize(info, events, stats, zero, bad, unknown, torn):
     rng("CTRL", "esc", "мкс", "{:.0f}")
     rng("POWER", "vbat_v", "В", "{:.2f}")
     rng("POWER", "current_sensor_v", "В (выход датчика тока)", "{:.2f}")
+    rng("POWER", "amps", "А", "{:.1f}")
+    rng("POWER", "mah", "мА·ч", "{:.0f}")
     sys_max = column(stats, "SYS", "loop_max_us")
     if sys_max:
         add(f"Цикл: худший такт {max(sys_max):.0f} мкс; "

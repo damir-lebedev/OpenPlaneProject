@@ -7,6 +7,7 @@
 #include "config/Channels.h"
 #include "config/Config.h"
 #include "control/ArmingManager.h"
+#include "control/BatteryMonitor.h"
 #include "control/Beeper.h"
 #include "control/ControlCommand.h"
 #include "control/ControlMixer.h"
@@ -132,7 +133,9 @@ public:
             beepTestRequested = false;
             beeper.startTest(arming.isArmed(), nowMs);
         }
-        outputs.setBuzzer(beeper.update(in.has(Feature::BEEPER), arming.isArmed(), receiverFailsafe, nowMs) ||
+        const BatteryMonitor::Alarm battAlarm = battery ? battery->alarm() : BatteryMonitor::Alarm::NONE;
+        updateBatteryAction(battAlarm);
+        outputs.setBuzzer(beeper.update(in.has(Feature::BEEPER), arming.isArmed(), receiverFailsafe, nowMs, battAlarm) ||
                           signals.light(nowMs));
         updateLights(in, receiverFailsafe, nowMs);
         updatePyro(in, receiverFailsafe, nowMs);
@@ -244,6 +247,10 @@ public:
     void requestPyroTest() { pyroTestRequested = true; }
     void requestPyroReset() { pyroResetRequested = true; }
     void requestBeepTest() { beepTestRequested = true; }
+    // Батарея самолёта (main.cpp): тревога — пищалке, CRIT — автопилоту.
+    void setBattery(const BatteryMonitor* monitor) { battery = monitor; }
+    const BatteryMonitor* getBattery() const { return battery; }
+    BatteryMonitor::Alarm batteryAlarm() const { return battery ? battery->alarm() : BatteryMonitor::Alarm::NONE; }
     const Beeper& getBeeper() const { return beeper; }
 
 
@@ -259,6 +266,8 @@ private:
     PilotSwitches* switches;
 
     Beeper beeper;
+    const BatteryMonitor* battery = nullptr;
+    bool batteryCritHandled = false;
     MotorReverse reverse;
     GroundCalibration calibration;
     SignalPlayer signals;
@@ -367,6 +376,21 @@ private:
 
     // Запал: импульс по тумблеру с удержанием, по failsafe (если выбран),
     // проверка из Studio. Событие — в консоль (и в чёрный ящик, BlackBox).
+    // CRIT батареи — один раз за батарею: в ARM автопилоту действие
+    // BATT_CRIT_ACTION; на земле — только запомнить (взлёт с пустой батареей
+    // не уводит самолёт в RTH на полосе, пищалка и так кричит).
+    void updateBatteryAction(BatteryMonitor::Alarm alarm)
+    {
+        if (alarm != BatteryMonitor::Alarm::CRIT)
+        {
+            batteryCritHandled = false;
+            return;
+        }
+        if (batteryCritHandled) return;
+        batteryCritHandled = true;
+        if (arming.isArmed() && autopilot) autopilot->batteryCritical(Config::BATT_CRIT_ACTION);
+    }
+
     void updatePyro(const PilotInputs& in, bool receiverFailsafe, uint32_t nowMs)
     {
         const bool armed = arming.isArmed();

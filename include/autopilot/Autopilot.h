@@ -231,6 +231,29 @@ public:
     bool isFailsafeGliding() const { return failsafe == Failsafe::GLIDE; }
     bool isFailsafeReturning() const { return failsafe == Failsafe::RTH; }
 
+    // Батарея на исходе в воздухе (FlightController, один раз за батарею):
+    // RTH — домой (без GPS и дома — ничего, пилот слышит пищалку), LAND —
+    // посадка. Уже домой или садимся — не трогаем; тумблер режима потом
+    // снова переключает как обычно.
+    void batteryCritical(Config::BattCritAction action)
+    {
+        if (action == Config::BattCritAction::NONE) return;
+        if (currentMode == MODE_RTH || currentMode == MODE_AUTO_LAND) return;
+        if (action == Config::BattCritAction::RTH)
+        {
+            if (!nav.gpsGood || !nav.homeValid)
+            {
+                Serial.println("Autopilot: батарея на исходе — нет GPS или дома, возврата не будет, садитесь");
+                return;
+            }
+            Serial.println("Autopilot: батарея на исходе — возврат домой");
+            setMode(MODE_RTH);
+            return;
+        }
+        Serial.println("Autopilot: батарея на исходе — посадка");
+        setMode(MODE_AUTO_LAND);
+    }
+
     float getDesiredRoll() const { return desiredRoll; }
     float getDesiredPitch() const { return desiredPitch; }
     float getTargetAltitude() const { return targetAltitude; }

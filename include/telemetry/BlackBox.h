@@ -188,6 +188,7 @@ private:
         uint8_t calibration = 0;
         uint16_t pyroFires = 0;
         uint8_t pyroState = 0;
+        uint8_t battAlarm = 0;
     } seen;
 
 
@@ -407,6 +408,18 @@ private:
         {
             if (pyro.getState() == PyroController::State::SPENT) event("PYRO: заблокирован до сброса");
             seen.pyroState = pyroState;
+        }
+
+        if (const BatteryMonitor* batt = controller.getBattery())
+        {
+            const uint8_t alarm = static_cast<uint8_t>(batt->alarm());
+            if (alarm != seen.battAlarm)
+            {
+                if (alarm) event("BATT %s: %.2f В на банку (%uS, %.1f В)", BatteryMonitor::name(batt->alarm()),
+                                 static_cast<double>(batt->cellVolts()), static_cast<unsigned>(batt->cells()),
+                                 static_cast<double>(batt->volts()));
+                seen.battAlarm = alarm;
+            }
         }
 
         const uint8_t launch = static_cast<uint8_t>(autopilot.getLaunchState());
@@ -712,8 +725,26 @@ private:
 #if defined(BOARD_ESP32_S3) || defined(BOARD_STM32H743)
         BlackBoxFormat::PowerRecord r;
         r.tUs = nowUs;
-        r.vbatMv = u16(pinMillivolts(Config::PIN_VBAT_ADC) * Config::BLACKBOX_VBAT_DIVIDER);
-        r.currentMv = u16(pinMillivolts(Config::PIN_CURRENT_ADC) * Config::BLACKBOX_CURRENT_DIVIDER);
+        const BatteryMonitor* batt = controller.getBattery();
+        if (batt && batt->hasSample())
+        {
+            // Те же числа, что видят пищалка, Studio и MAVLink (с поправками).
+            r.vbatMv = u16(batt->volts() * 1000.0f);
+            r.currentMv = u16(batt->sensorVolts() * 1000.0f);
+            r.currentCa = u16(batt->amps() * 100.0f);
+            r.mah = u16(batt->mah());
+            r.cells = batt->cells();
+            r.alarm = static_cast<uint8_t>(batt->alarm());
+        }
+        else
+        {
+            r.vbatMv = u16(pinMillivolts(Config::PIN_VBAT_ADC) * Config::BLACKBOX_VBAT_DIVIDER);
+            r.currentMv = u16(pinMillivolts(Config::PIN_CURRENT_ADC) * Config::BLACKBOX_CURRENT_DIVIDER);
+            r.currentCa = 0;
+            r.mah = 0;
+            r.cells = 0;
+            r.alarm = 0;
+        }
         pushRecord(BlackBoxFormat::REC_POWER, r);
 #endif
     }

@@ -43,7 +43,8 @@
 //   Alt +0.3 Vz +0.1        высота, м / вертикальная скорость, м/с
 //   H123 T1000 Y1500        курс / газ / руль направления, мкс
 //   L1500 R1500 E1500       элероны / руль высоты, мкс
-//   Loop 500Hz max 1100us   частота и худший такт цикла
+//   Loop 500Hz max 1100us   частота и худший такт цикла; с батареей —
+//                           B 15.2V 4S 3.80 12A, тревога — инверсией
 // ============================================================
 
 class OledDisplay
@@ -176,6 +177,14 @@ private:
         snprintf(line, sizeof(line), "L%4u R%4u E%4u", out.aileronLeft, out.aileronRight, out.elevator);
         drawLine(54, line);
 
+        const BatteryMonitor* batt = controller.getBattery();
+        if (batt && batt->present())
+        {
+            drawBatteryLine(*batt);
+            display.sendBuffer();
+            return;
+        }
+
         // uint32_t — до 10 цифр каждое: в худшем случае строка займёт
         // 34 байта с нулём, поэтому буфер на 40 (экран покажет первые 21).
         char stats[40];
@@ -210,6 +219,34 @@ private:
         }
         display.drawStr(1, 9, line);
         display.setDrawColor(1);
+    }
+
+    // Нижняя строка: напряжение, банки, вольт на банку, ток. WARN/CRIT —
+    // словом и инверсией, чтобы видно было издалека.
+    void drawBatteryLine(const BatteryMonitor& batt)
+    {
+        char line[40];
+        const BatteryMonitor::Alarm alarm = batt.alarm();
+        if (alarm != BatteryMonitor::Alarm::NONE)
+        {
+            snprintf(line, sizeof(line), "BATT %s %.2fV/c", alarm == BatteryMonitor::Alarm::CRIT ? "CRIT" : "LOW",
+                     static_cast<double>(batt.cellVolts()));
+            display.drawBox(0, 55, 128, 9);
+            display.setDrawColor(0);
+            display.drawStr(1, 63, line);
+            display.setDrawColor(1);
+            return;
+        }
+        if (batt.cells() == 0)
+            snprintf(line, sizeof(line), "B %.1fV", static_cast<double>(batt.volts()));
+        else if (batt.hasCurrentSensor())
+            snprintf(line, sizeof(line), "B %.1fV %uS %.2f %.0fA", static_cast<double>(batt.volts()),
+                     static_cast<unsigned>(batt.cells()), static_cast<double>(batt.cellVolts()),
+                     static_cast<double>(batt.amps()));
+        else
+            snprintf(line, sizeof(line), "B %.1fV %uS %.2fV/c", static_cast<double>(batt.volts()),
+                     static_cast<unsigned>(batt.cells()), static_cast<double>(batt.cellVolts()));
+        drawLine(64, line);
     }
 
     void drawLine(uint8_t baselineY, const String& text)

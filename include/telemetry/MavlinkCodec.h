@@ -53,6 +53,7 @@ namespace Mavlink
         constexpr uint32_t VFR_HUD = 74;                // 20
         constexpr uint32_t COMMAND_LONG = 76;           // 152
         constexpr uint32_t COMMAND_ACK = 77;            // 143
+        constexpr uint32_t BATTERY_STATUS = 147;        // 154
         constexpr uint32_t HOME_POSITION = 242;         // 104
         constexpr uint32_t STATUSTEXT = 253;            // 83
     }
@@ -64,6 +65,7 @@ namespace Mavlink
         {
             case Msg::HEARTBEAT: return 50;
             case Msg::SYS_STATUS: return 124;
+            case Msg::BATTERY_STATUS: return 154;
             case Msg::SET_MODE: return 89;
             case Msg::PARAM_REQUEST_READ: return 214;
             case Msg::PARAM_REQUEST_LIST: return 159;

@@ -758,6 +758,32 @@ void test_geofence_sends_home_once_per_breach()
     TEST_ASSERT_EQUAL(MODE_STABILIZE, off.autopilot.getMode());
 }
 
+void test_battery_critical_returns_home_or_lands()
+{
+    using Act = Config::BattCritAction;
+    Rig rig;                                     // GPS и дом есть — домой
+    rig.armAtHome();
+    rig.autopilot.setMode(MODE_STABILIZE);
+    rig.goodGpsAt(Geo::moved(HOME, 300, 0), 0);
+    rig.step();
+    rig.autopilot.batteryCritical(Act::RTH);
+    TEST_ASSERT_EQUAL(MODE_RTH, rig.autopilot.getMode());
+    TEST_ASSERT_TRUE(contains(takeSerial(), "батарея на исходе"));
+    rig.autopilot.batteryCritical(Act::LAND);    // уже домой — не трогаем
+    TEST_ASSERT_EQUAL(MODE_RTH, rig.autopilot.getMode());
+
+    Rig blind;                                   // без GPS: RTH — только пищалка
+    blind.autopilot.setMode(MODE_STABILIZE);
+    blind.step();
+    blind.autopilot.batteryCritical(Act::RTH);
+    TEST_ASSERT_EQUAL(MODE_STABILIZE, blind.autopilot.getMode());
+    TEST_ASSERT_TRUE(contains(takeSerial(), "возврата не будет"));
+    blind.autopilot.batteryCritical(Act::NONE);
+    TEST_ASSERT_EQUAL(MODE_STABILIZE, blind.autopilot.getMode());
+    blind.autopilot.batteryCritical(Act::LAND);
+    TEST_ASSERT_EQUAL(MODE_AUTO_LAND, blind.autopilot.getMode());
+}
+
 void test_rescue_land_and_acro()
 {
     Rig rig;
@@ -1227,6 +1253,7 @@ int main()
     RUN_TEST(test_link_loss_returns_home_with_gps_and_glides_without);
     RUN_TEST(test_geofence_sends_home_once_per_breach);
     RUN_TEST(test_rescue_land_and_acro);
+    RUN_TEST(test_battery_critical_returns_home_or_lands);
     RUN_TEST(test_stall_protection_with_airspeed);
     RUN_TEST(test_turn_coordination_and_auto_trim);
     RUN_TEST(test_auto_trim_is_saved_only_after_landing);

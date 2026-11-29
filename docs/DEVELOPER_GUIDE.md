@@ -228,7 +228,7 @@ src/stm32/main.cpp  — прошивка STM32H743 (задачи FreeRTOS, MAVLi
 | `ArmingManager.h` | ARM тумблером SwA (переход OFF→ON при газе внизу + проверки датчиков режима), мгновенный DISARM |
 | `FlightOutputState.h` | Желаемые PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100% в любом направлении), `motorReverse`, `escPulsesOff` (сигнал мотором), `aux1` (груз), `aux2` (камера) |
 | `Beeper.h` | Пищалка: по функции `BEEPER` или «модель потеряна» на земле; проверка `beep test` (три писка, только DISARM) |
-| `BatteryMonitor.h` | Батарея с B1: вольты (делитель платы × `BATT_VOLT_TRIM`), ток (`BATT_AMPS_PER_VOLT`, ноль `BATT_AMPS_OFFSET_V`), мА·ч; в живом кадре `vb`/`vbu`/`cv`/`ia`/`mah` |
+| `BatteryMonitor.h` | Батарея с B1: вольты (делитель платы × `BATT_VOLT_TRIM`), ток (`BATT_AMPS_PER_VOLT`, ноль `BATT_AMPS_OFFSET_V`), мА·ч; низкая батарея: банки, WARN/CRIT с выдержкой 5 с (`BATT_*_CELL_V`), тревога → `Beeper`, OLED, MAVLink, `Autopilot::batteryCritical` (`BATT_CRIT_ACTION`); в живом кадре `vb`/`vbu`/`cv`/`ia`/`mah`/`cells`/`bst` |
 | `LightController.h` | Огни (выход LIGHT, ШИМ 0..255): режим `LIGHT_MODE`, функция `LIGHTS`, строб при потере связи, «найди меня», проверка `light test` |
 | `PyroController.h` | Запал (выход PYRO, ключ): импульс `PYRO_PULSE_MS` по тумблеру `PYRO` с удержанием `PYRO_HOLD_MS`, по потере связи (`PYRO_FAILSAFE_MS`), проверка `pyro test`, снятие блокировки `pyro reset`; событие — в консоль и чёрный ящик |
 | `GroundCalibration.h` | Калибровка самолёта на земле: жест тумблером, шаг 1 — горизонт (хвост поднят), шаг 2 — стояночный угол; сохраняет через `ImuSensor::setGroundCalibration()` |

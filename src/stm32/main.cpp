@@ -156,7 +156,8 @@ DebugLogger debugLogger(flightController, &autopilot, &loopStats);
 DebugConsole debugConsole(flightController, flightOutputs, autopilot, debugLogger, &board, &blackBox);
 AppLink appLink(flightController, &autopilot, &loopStats);   // живая связь с OpenPlane Studio
 BatteryMonitor battery({Config::BLACKBOX_VBAT_DIVIDER, Config::BATT_VOLT_TRIM, Config::BLACKBOX_CURRENT_DIVIDER,
-                        Config::BATT_AMPS_PER_VOLT, Config::BATT_AMPS_OFFSET_V});
+                        Config::BATT_AMPS_PER_VOLT, Config::BATT_AMPS_OFFSET_V, Config::BATT_CELLS,
+                        Config::BATT_WARN_CELL_V, Config::BATT_CRIT_CELL_V});
 MavlinkTelemetry mavlink(*board.telemetryUart(), flightController, &autopilot, &loopStats);
 OledDisplay oledDisplay(flightController, &autopilot, loopStats);
 
@@ -481,6 +482,7 @@ void setup()
     appLink.setCamera(&cameraStream);
     analogReadResolution(12);
     appLink.setBattery(&battery);
+    flightController.setBattery(&battery);   // тревога: пищалка, OLED, MAVLink, ящик, RTH
 #if SENSOR_CAMERA == SENSOR_CAMERA_OV5640
     appLink.setCameraDiag(cameraDiag);
 #endif
