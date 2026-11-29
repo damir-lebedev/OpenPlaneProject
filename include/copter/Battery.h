@@ -98,7 +98,8 @@ namespace copter
     }
 
     // Откуда ток (current_meter) и напряжение (battery_meter) — порядок как в BF.
-    // Работает ADC; прочие принимаются (diff из BF), но тока/напряжения не дают.
+    // Работают ADC и ESC (092: провод телеметрии регуляторов, copter/EscSensor.h);
+    // VIRTUAL и MSP принимаются (diff из BF), но тока не дают.
     // (не ADC/ESC: у F405 в CMSIS есть макрос ADC)
     enum class CurrentMeter : uint8_t
     {
@@ -125,6 +126,8 @@ namespace copter
         float ibataScale = 400.0f;     // BF ibata_scale, 0.1 мВ/А
         float ibataOffsetMv = 0.0f;    // BF ibata_offset, мВ
         bool currentSensor = false;    // current_meter = ADC
+        bool voltageFromEsc = false;   // battery_meter = ESC (092)
+        bool currentFromEsc = false;   // current_meter = ESC (092)
         uint8_t cells = 4;             // battery_cells или force_battery_cell_count
         float capacityMah = 1300.0f;   // bat_capacity или battery_mah
         float minCellVolts = 3.30f;
@@ -166,10 +169,19 @@ namespace copter
         }
 
         // Каждый цикл (или реже): мВ на пинах АЦП, прошло dt секунд.
+        // 092: перед update() — общее напряжение и ток по телеметрии регуляторов
+        // (меньше нуля — регуляторы не отвечают: 0 В — «батареи нет», 0 А).
+        void setEscReading(float volts, float amps)
+        {
+            escVolts = volts;
+            escAmps = amps;
+        }
+
         void update(float vbatPinMv, float currentPinMv, float dt)
         {
-            const float v = cfg.voltageSensor ? pinToVolts(vbatPinMv) : 0.0f;
-            const float a = cfg.currentSensor && cfg.ibataScale != 0.0f
+            const float v = cfg.voltageFromEsc ? fmaxf(0.0f, escVolts) : cfg.voltageSensor ? pinToVolts(vbatPinMv) : 0.0f;
+            const float a = cfg.currentFromEsc ? fmaxf(0.0f, escAmps)
+                            : cfg.currentSensor && cfg.ibataScale != 0.0f
                                 ? fmaxf(0.0f, (currentPinMv - cfg.ibataOffsetMv) * 10.0f / cfg.ibataScale)
                                 : 0.0f;
             if (!started)
@@ -206,7 +218,8 @@ namespace copter
         float averageCellVolts() const { return displayVolts / cfg.cells; }
         float amps() const { return fastAmps; }
         float mahDrawn() const { return drawnMah; }
-        bool hasCurrent() const { return cfg.currentSensor; }
+        bool hasCurrent() const { return cfg.currentSensor || cfg.currentFromEsc; }
+        bool voltageFromEsc() const { return cfg.voltageFromEsc; }
         uint8_t cells() const { return cfg.cells; }
         bool wasFullWhenPluggedIn() const { return batteryState != BatteryState::NOT_PRESENT && full; }
         // Банок по напряжению при подключении (для auto_profile_cell_count; пороги
@@ -348,6 +361,8 @@ namespace copter
 
         BatteryConfig cfg;
         bool started = false;
+        float escVolts = -1.0f;
+        float escAmps = -1.0f;
         bool full = false;
         uint8_t detected = 0;
         uint32_t plugCount = 0;

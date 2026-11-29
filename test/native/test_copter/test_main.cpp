@@ -58,6 +58,7 @@
 #include "copter/Rssi.h"
 #include "copter/StickCommands.h"
 #include "copter/Vtx.h"
+#include "copter/EscSensor.h"
 
 using namespace copter;
 
@@ -11959,6 +11960,124 @@ void test_msp_bf_configurator_connects()
 }
 
 // 065: gyro_hardware_lpf — задержка чипа в модели контура (запас фазы растёт с полосой).
+// 092: телеметрия регуляторов по проводу TLM (KISS/BLHeli_32).
+namespace
+{
+    std::vector<uint8_t> kissFrame(uint8_t tempC, uint16_t centiVolts, uint16_t centiAmps, uint16_t mah, uint16_t erpm100)
+    {
+        std::vector<uint8_t> f = { tempC,
+                                   static_cast<uint8_t>(centiVolts >> 8), static_cast<uint8_t>(centiVolts),
+                                   static_cast<uint8_t>(centiAmps >> 8), static_cast<uint8_t>(centiAmps),
+                                   static_cast<uint8_t>(mah >> 8), static_cast<uint8_t>(mah),
+                                   static_cast<uint8_t>(erpm100 >> 8), static_cast<uint8_t>(erpm100) };
+        f.push_back(copter::escsensor::crc8(f.data(), 9));
+        return f;
+    }
+}
+
+void test_esc_sensor_frame_crc_and_resync()
+{
+    using namespace copter;
+    const uint8_t check[] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+    TEST_ASSERT_EQUAL_HEX8(0xF4, escsensor::crc8(check, 9));   // CRC-8, полином 0x07
+
+    EscSensorParser p;
+    const std::vector<uint8_t> f = kissFrame(41, 1652, 1234, 321, 450);
+    bool got = false;
+    p.feed(0x55);   // мусор перед кадром: CRC не сойдётся, сдвиг на байт
+    for (uint8_t b : f) got = p.feed(b);
+    TEST_ASSERT_TRUE(got);
+    TEST_ASSERT_EQUAL(1u, p.crcErrorCount());
+    TEST_ASSERT_EQUAL(41, p.frame().temperatureC);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 16.52f, p.frame().volts);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 12.34f, p.frame().amps);
+    TEST_ASSERT_EQUAL(321, p.frame().mah);
+    TEST_ASSERT_EQUAL_UINT32(45000, p.frame().erpm);
+
+    std::vector<uint8_t> bad = f;
+    bad[3] ^= 0x01;
+    got = false;
+    p.reset();
+    for (uint8_t b : bad) got = got || p.feed(b);
+    TEST_ASSERT_FALSE(got);
+}
+
+void test_esc_sensor_polls_motors_in_turn()
+{
+    using namespace copter;
+    EscSensor s;
+    TEST_ASSERT_EQUAL(-1, s.tick(0));   // не настроен — никого не спрашивает
+    s.configure(4, 0.5f);
+    TEST_ASSERT_TRUE(s.enabled());
+    TEST_ASSERT_EQUAL(-1, s.tick(100));
+    for (uint8_t b : kissFrame(30, 1680, 1000, 10, 50)) s.feed(b);   // никого не спрашивали — шум
+    TEST_ASSERT_FALSE(s.motor(0).seen);
+    TEST_ASSERT_EQUAL(-1, s.tick(100 + EscSensor::BOOT_MS - 10));   // регуляторы ещё грузятся
+    uint32_t t = 100 + EscSensor::BOOT_MS;
+    for (uint8_t round = 0; round < 2; ++round)
+        for (int8_t m = 0; m < 4; ++m, t += 10)
+        {
+            TEST_ASSERT_EQUAL(m, s.tick(t));
+            if (m == 3 && round == 1) continue;   // четвёртый во втором круге молчит
+            for (uint8_t b : kissFrame(static_cast<uint8_t>(30 + m), 1680 - m, static_cast<uint16_t>(1000 * (m + 1)), static_cast<uint16_t>(10 * (m + 1)), 50))
+                s.feed(b);
+        }
+    TEST_ASSERT_EQUAL(0, s.tick(t));   // круг замкнулся; ответа M4 не было
+    TEST_ASSERT_EQUAL_UINT32(1, s.motor(3).misses);
+    TEST_ASSERT_EQUAL_UINT32(2, s.motor(0).frames);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 50.0f, s.missPercent(3));
+    TEST_ASSERT_TRUE(s.allFresh());   // ответ M4 из первого круга ещё свежий
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 100.5f, s.totalAmps());   // 10+20+30+40 + esc_sensor_current_offset
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 40.0f, s.maxAmps());
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 16.785f, s.averageVolts());
+    TEST_ASSERT_EQUAL(33, s.maxTemperatureC());
+    TEST_ASSERT_EQUAL_UINT32(100, s.totalMah());
+    TEST_ASSERT_EQUAL_UINT32(5000, s.motor(2).data.erpm);
+
+    // кадр, начатый для одного мотора, не уходит следующему
+    const std::vector<uint8_t> f = kissFrame(50, 1600, 500, 1, 1);
+    for (uint8_t i = 0; i < 5; ++i) s.feed(f[i]);
+    TEST_ASSERT_EQUAL(1, s.tick(t + 10));
+    for (uint8_t i = 5; i < 10; ++i) s.feed(f[i]);
+    TEST_ASSERT_EQUAL(31, s.motor(1).data.temperatureC);
+
+    // через секунду без ответов — значений нет
+    s.tick(t + 10 + EscSensor::STALE_MS + 50);
+    TEST_ASSERT_EQUAL(0, s.freshCount());
+    TEST_ASSERT_FALSE(s.allFresh());
+    TEST_ASSERT_EQUAL_FLOAT(-1.0f, s.totalAmps());
+    TEST_ASSERT_EQUAL_FLOAT(-1.0f, s.averageVolts());
+}
+
+void test_battery_from_esc_sensor()
+{
+    using namespace copter;
+    CopterParams p;
+    TEST_ASSERT_EQUAL_FLOAT(0, p.value(PARAM_ESC_SENSOR_HALFDUPLEX));
+    TEST_ASSERT_EQUAL_FLOAT(0, p.value(PARAM_ESC_SENSOR_CURRENT_OFFSET));
+    TEST_ASSERT_FALSE(p.batteryConfig().voltageFromEsc);
+    TEST_ASSERT_TRUE(p.setValue(PARAM_BATTERY_METER, 0, 2));   // ESC
+    TEST_ASSERT_TRUE(p.setValue(PARAM_CURRENT_METER, 0, 3));   // ESC
+    BatteryConfig c = p.batteryConfig();
+    TEST_ASSERT_TRUE(c.voltageFromEsc);
+    TEST_ASSERT_TRUE(c.currentFromEsc);
+    TEST_ASSERT_FALSE(c.voltageSensor);
+    TEST_ASSERT_FALSE(c.currentSensor);
+
+    c.cells = 4;
+    BatteryMonitor b;
+    b.configure(c);
+    TEST_ASSERT_TRUE(b.hasCurrent());
+    b.setEscReading(16.6f, 20.0f);
+    for (int i = 0; i < 360; ++i) b.update(0.0f, 0.0f, 0.01f);   // пины АЦП не важны
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 16.6f, b.volts());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 20.0f, b.amps());
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 20.0f, b.mahDrawn());   // 20 А x 3.6 с
+    b.setEscReading(-1.0f, -1.0f);   // регуляторы замолчали — 0 А, не минус
+    for (int i = 0; i < 200; ++i) b.update(0.0f, 0.0f, 0.01f);
+    TEST_ASSERT_TRUE(b.amps() >= 0.0f && b.amps() < 1.0f);
+}
+
 void test_gyro_hardware_lpf_delay_in_loop_model()
 {
     CopterParams& p = five5Params();
@@ -12226,5 +12345,8 @@ int main()
     RUN_TEST(test_dead_reckon_home_unit);
     RUN_TEST(test_dead_reckon_params_and_osd);
     RUN_TEST(test_gyro_hardware_lpf_delay_in_loop_model);
+    RUN_TEST(test_esc_sensor_frame_crc_and_resync);
+    RUN_TEST(test_esc_sensor_polls_motors_in_turn);
+    RUN_TEST(test_battery_from_esc_sensor);
     return UNITY_END();
 }

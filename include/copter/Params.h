@@ -402,6 +402,8 @@ namespace copter
         PARAM_CRSF_TELEMETRY,
         PARAM_TLM_PROTOCOL,            // 119: SmartPort/iBUS (copter/RxTelemetry.h)
         PARAM_TLM_INVERTED,
+        PARAM_ESC_SENSOR_HALFDUPLEX,      // 092: copter/EscSensor.h
+        PARAM_ESC_SENSOR_CURRENT_OFFSET,
         PARAM_BLACKBOX_DEVICE,
         PARAM_BLACKBOX_MODE,
         PARAM_BLACKBOX_SAMPLE_RATE,
@@ -1020,7 +1022,7 @@ namespace copter
             { "vbat_scale", kInt, kMaster, kGroupPower, 0, 255, 110, kTable, "", nullptr, 0,
               "делитель батареи на плате x10 (110 — 1:11)" },
             { "current_meter", kEnum, kMaster, kGroupPower, 0, 4, 0, kTable, "", CURRENT_METERS, 5,
-              "датчик тока: ADC — площадка CUR регулятора (VIRTUAL, ESC, MSP пока не действуют)" },
+              "датчик тока: ADC — площадка CUR регулятора, ESC — сумма по проводу телеметрии регуляторов (serial_esc_uart); VIRTUAL и MSP пока не действуют" },
             { "ibata_scale", kInt, kMaster, kGroupPower, -16000, 16000, 400, kTable, "x0.1 мВ/А", nullptr, 0,
               "датчик тока: мВ на ампер x10 (у BLS 100A — 100)" },
             { "ibata_offset", kInt, kMaster, kGroupPower, -32000, 32000, 0, kTable, "мВ", nullptr, 0,
@@ -1038,7 +1040,7 @@ namespace copter
             { "vbat_multiplier", kInt, kMaster, kGroupPower, 1, 255, 1, kTable, "", nullptr, 0,
               "второй делитель напряжения (см. vbat_divider)" },
             { "battery_meter", kEnum, kMaster, kGroupPower, 0, 2, 1, kTable, "", VOLTAGE_METERS, 3,
-              "напряжение батареи: ADC — делитель платы (ESC пока не действует)" },
+              "напряжение батареи: ADC — делитель платы, ESC — среднее по проводу телеметрии регуляторов (serial_esc_uart)" },
             { "bat_capacity", kInt, kMaster, kGroupPower, 0, 20000, 0, kTable, "мА·ч", nullptr, 0,
               "ёмкость для остатка и тревоги по расходу; 0 — из описания коптера (battery_mah)" },
             { "use_vbat_alerts", kEnum, kMaster, kGroupPower, 0, 1, 1, kTable, "", OFF_ON, 2,
@@ -1088,6 +1090,10 @@ namespace copter
               "телеметрия на serial_tlm_uart: SMARTPORT — FrSky S.Port (X8R, R-XSR, XM+), IBUS — вход SENS FlySky (FS-iA6B, FS-X6B); в serial — бит 32 или 4096" },
             { "tlm_inverted", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", OFF_ON, 2,
               "ON — обратная полярность линии: неинвертированный S.Port (площадка «uninverted» приёмника); на F405 SmartPort только так — инверсии в UART нет" },
+            { "esc_sensor_halfduplex", kEnum, kMaster, ParamGroup::PORTS, 0, 1, 0, kTable, "", OFF_ON, 2,
+              "ON — провод телеметрии регуляторов на ножку TX порта serial_esc_uart (полудуплекс), OFF — на RX" },
+            { "esc_sensor_current_offset", kInt, kMaster, ParamGroup::PORTS, 0, 16000, 0, kTable, "мА", nullptr, 0,
+              "добавка к общему току по телеметрии регуляторов: камера, VTX и плата, которых регуляторы не видят" },
             { "blackbox_device", kEnum, kMaster, kGroupBlackbox, 0, 3, 2, kTable, "", BLACKBOX_DEVICES, 4,
               "куда писать чёрный ящик: SPIFLASH — флеш платы (F405), SDCARD — файл BLACKBOX.BIN на карте (H743), NONE — не писать" },
             { "blackbox_mode", kEnum, kMaster, kGroupBlackbox, 0, 2, 0, kTable, "", BLACKBOX_MODES, 3,
@@ -1545,7 +1551,7 @@ namespace copter
             { "serial_msp_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
               "UART MSP: цифровые очки (DJI, Walksnail, HDZero) и OSD по DisplayPort, 0 — нет" },
             { "serial_esc_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
-              "UART телеметрии регуляторов (провод TLM, BLHeli_32/AM32), 0 — нет; занимает порт, данные пока не читаются" },
+              "UART телеметрии регуляторов (провод TLM, KISS/BLHeli_32/AM32, нужен DShot) на ножку RX, 0 — нет: температура, напряжение, ток, расход и обороты по моторам" },
             { "serial_vtx_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
               "UART провода SmartAudio/Tramp видеопередатчика (ножка TX), 0 — нет" },
             { "serial_tlm_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
@@ -1792,6 +1798,8 @@ namespace copter
             c.ibataScale = value(PARAM_IBATA_SCALE);
             c.ibataOffsetMv = value(PARAM_IBATA_OFFSET);
             c.currentSensor = static_cast<CurrentMeter>(static_cast<uint8_t>(value(PARAM_CURRENT_METER))) == CurrentMeter::ADC_PIN;
+            c.voltageFromEsc = static_cast<VoltageMeter>(static_cast<uint8_t>(value(PARAM_BATTERY_METER))) == VoltageMeter::ESC_SENSOR;
+            c.currentFromEsc = static_cast<CurrentMeter>(static_cast<uint8_t>(value(PARAM_CURRENT_METER))) == CurrentMeter::ESC_SENSOR;
             const float forced = value(PARAM_FORCE_BATTERY_CELL_COUNT);
             c.cells = static_cast<uint8_t>(forced > 0.0f ? forced : value(PARAM_BATTERY_CELLS));
             const float capacity = value(PARAM_BAT_CAPACITY);

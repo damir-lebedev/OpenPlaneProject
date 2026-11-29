@@ -56,6 +56,8 @@
 #include "hal/stm32/Stm32MotorOutput.h"
 #include "hal/stm32/Stm32SpiBus.h"
 #include "hal/stm32/Stm32TelemetryPort.h"
+#include "hal/stm32/Stm32EscSensorPort.h"
+#include "copter/EscSensor.h"
 #include "hal/stm32/Stm32VtxPort.h"
 #include "rc/RcReceiver.h"
 #include "sensors/SensorInterface.h"
@@ -240,6 +242,9 @@ copter::CrsfMsp crsfMsp;   // настройка с пульта: Lua-скрип
 static bool crsfTelemetryOn = false;
 // 119: телеметрия SmartPort / iBUS на своём UART (copter/RxTelemetry.h)
 Stm32TelemetryPort tlmPort;
+// 092: телеметрия регуляторов по проводу TLM (serial_esc_uart), опрос 100 Гц
+Stm32EscSensorPort escSensorPort;
+copter::EscSensor escSensor;
 copter::IbusTelemetry ibusTelemetry;
 copter::SmartPortTelemetry smartPortTelemetry;
 static copter::TlmProtocol tlmProtocol = copter::TlmProtocol::SMARTPORT;
@@ -1160,9 +1165,29 @@ struct EscCurrents
     float sumA = 0.0f;
 };
 
+// 092: байты провода TLM -> ответ мотора, бит телеметрии следующему (100 Гц:
+// не чаще раза в 8 мс, при быстром цикле readBattery зовут чаще).
+static void pollEscSensor()
+{
+    static uint32_t lastMs = 0;
+    const uint32_t now = millis();
+    if (!escSensor.enabled() || now - lastMs < 8) return;
+    lastMs = now;
+    int c;
+    while ((c = escSensorPort.read()) >= 0) escSensor.feed(static_cast<uint8_t>(c));
+    motors.dshotOutput().requestTelemetry(escSensor.tick(now));
+}
+
 static EscCurrents escCurrents()
 {
     EscCurrents c;
+    pollEscSensor();
+    if (escSensor.allFresh())   // провод TLM точнее EDT (0.01 А против 1 А)
+    {
+        c.all = true;
+        c.maxA = escSensor.maxAmps();
+        c.sumA = escSensor.totalAmps();
+    }
     const copter::IMotorTelemetry& tel = motors.dshotOutput();
     const uint8_t n = tel.telemetryMotors();
     bool replying = false, extended = true;
@@ -1177,12 +1202,12 @@ static EscCurrents escCurrents()
             extended = false;
             continue;
         }
-        if (!x->has(copter::EscExtTelemetry::CURRENT)) continue;
+        if (!x->has(copter::EscExtTelemetry::CURRENT) || escSensor.allFresh()) continue;
         ++withCurrent;
         c.sumA += x->amps;
         if (x->amps > c.maxA) c.maxA = x->amps;
     }
-    c.all = n > 0 && withCurrent == n;
+    if (!escSensor.allFresh()) c.all = n > 0 && withCurrent == n;
     const bool edt = bidirAtBoot && copterParams.value(copter::PARAM_DSHOT_EDT) > 0.5f && tel.telemetryEnabled();
     if (edtEnabler.update(millis(), edt, replying, replying && extended, !copterController.isArmed()))
     {
@@ -1225,7 +1250,8 @@ static void runAdjustments()
 static void readBattery()
 {
     const EscCurrents esc = escCurrents();
-    if (Config::PIN_VBAT_ADC < 0) return;
+    battery.setEscReading(escSensor.averageVolts(), escSensor.totalAmps());
+    if (Config::PIN_VBAT_ADC < 0 && !battery.voltageFromEsc()) return;
     auto pinMv = [](int16_t pin) {
         return pin < 0 ? 0.0f : static_cast<float>(analogRead(static_cast<uint32_t>(pin))) * 3300.0f / 4095.0f;
     };
@@ -1485,6 +1511,26 @@ static void setupPorts()
     if (tlmUart && inverted)
         Serial.printf("Порты: у F405 нет инверсии UART — для SmartPort возьмите неинвертированный S.Port и tlm_inverted = ON\n");
 #endif
+    // 092: провод TLM регуляторов — только с DShot (запрос — битом телеметрии в кадре)
+    const uint8_t escUart = m[copter::PortRole::ESC_SENSOR];
+    const bool escHalf = copterParams.value(copter::PARAM_ESC_SENSOR_HALFDUPLEX) > 0.5f;
+    bool escOpen = false;
+    if (escUart && copter::isDshot(escAtBoot))
+    {
+        escOpen = escSensorPort.open(Config::PORT_UART_RX[escUart], Config::PORT_UART_TX[escUart], escHalf, copter::escsensor::BAUD);
+        if (!escOpen) Serial.printf("Порты: у UART%u нет ножки для провода телеметрии регуляторов — не читаю.\n", escUart);
+    }
+    else if (escUart)
+    {
+        escSensorPort.close();
+        Serial.printf("Порты: телеметрия регуляторов по UART%u работает только с DShot — не читаю.\n", escUart);
+    }
+    else
+    {
+        escSensorPort.close();
+    }
+    escSensor.configure(escOpen ? copterController.getTune().frame.count : 0,
+                        copterParams.value(copter::PARAM_ESC_SENSOR_CURRENT_OFFSET) * 0.001f);
     Serial.printf("Порты: приёмник UART%u, GPS UART%u, MSP UART%u, ESC UART%u, VTX UART%u, телеметрия UART%u %s (0 — нет; serial — как в BF)\n",
                   m[copter::PortRole::RX], m[copter::PortRole::GPS], m[copter::PortRole::MSP],
                   m[copter::PortRole::ESC_SENSOR], vtxUart, tlmUart, smartPort ? "SmartPort" : "iBUS");
@@ -1587,6 +1633,7 @@ static void setupCopter(KeyValueStore& store)
         configOk = false;
     }
     copterConsole.setMotorTelemetry(&motors.dshotOutput());
+    copterConsole.setEscSensor(&escSensor);
     if (copter::isDshot(escAtBoot)) copterConsole.setEscCommands(&motors.dshotOutput());
     outputsAtBoot = tune.frame.count;
 

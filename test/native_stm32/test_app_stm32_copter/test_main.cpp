@@ -1335,6 +1335,80 @@ void test_dshot_bidirectional_telemetry()
     fake::dshotDmaReset();
 }
 
+// 092: бит телеметрии — одному мотору в одном кадре; ответы по проводу TLM —
+// в строку "esc" живых кадров и в ток батареи (current_meter = ESC).
+void test_esc_sensor_wire()
+{
+    fake::dshotDmaReset();
+    static Stm32Dshot d;
+    TEST_ASSERT_EQUAL_UINT8(4, d.begin(DSHOT_PINS, 4, copter::EscProtocol::DSHOT600));
+    const float zero[4] = {};
+    d.requestTelemetry(2);
+    d.write(zero, false);
+    for (uint8_t i = 0; i < 4; ++i) TEST_ASSERT_EQUAL_MESSAGE(i == 2 ? 1 : 0, (d.frame(i) >> 4) & 1u, "бит телеметрии");
+    d.write(zero, false);
+    TEST_ASSERT_EQUAL(0, (d.frame(2) >> 4) & 1u);   // только один кадр
+    fake::dshotDmaReset();
+
+    uint8_t uart = 0;
+    for (uint8_t n = 1; n <= 8 && !uart; ++n)
+        if (Config::PORT_UART_RX[n] >= 0 && Config::PORT_UART_TX[n] >= 0 && !fake::uartByRx(Config::PORT_UART_RX[n])) uart = n;
+    TEST_ASSERT_TRUE_MESSAGE(uart, "нет свободного UART");
+    TEST_ASSERT_TRUE(escSensorPort.open(Config::PORT_UART_RX[uart], Config::PORT_UART_TX[uart], false, 115200));
+    escSensor.configure(4, 0.5f);
+    RcChannels rc;
+    run(rc, 5.1);   // регуляторы «грузятся»
+    auto frame = [](uint8_t t, uint16_t centiAmps) {
+        uint8_t b[10] = { t, 1680 >> 8, 1680 & 0xFF, static_cast<uint8_t>(centiAmps >> 8), static_cast<uint8_t>(centiAmps), 0, 25, 0, 50, 0 };
+        b[9] = copter::escsensor::crc8(b, 9);
+        return std::string(reinterpret_cast<const char*>(b), 10);
+    };
+    auto answers = [] {
+        uint32_t n = 0;
+        for (uint8_t i = 0; i < 4; ++i) n += escSensor.motor(i).frames;
+        return n;
+    };
+    for (uint8_t k = 0; k < 4; ++k)
+    {
+        // ответ — до следующего такта опроса: его получает спрошенный мотор
+        const uint32_t before = answers();
+        port(Config::PORT_UART_RX[uart]).pushRx(frame(static_cast<uint8_t>(30 + k), static_cast<uint16_t>(1000 * (k + 1))));
+        for (int i = 0; i < 50 && answers() == before; ++i) tick(&rc);
+    }
+    TEST_ASSERT_TRUE(escSensor.allFresh());
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 100.5f, escSensor.totalAmps());
+    TEST_ASSERT_EQUAL(33, escSensor.maxTemperatureC());
+    takeSerial();
+    host("live");
+    run(rc, 0.1);
+    host("live 0");
+    const std::string log = takeSerial();
+    const auto live = linesWith(log, "@live ");
+    TEST_ASSERT_TRUE_MESSAGE(!live.empty(), log.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(isJson(live[0]), live[0].c_str());
+    TEST_ASSERT_TRUE_MESSAGE(contains(live[0], "\"escsrc\":\"uart\",\"esc\":[["), live[0].c_str());
+    TEST_ASSERT_TRUE_MESSAGE(contains(live[0], ",16.80,10.00,null,25]"), live[0].c_str());
+
+    // current_meter = ESC: ток батареи — сумма по проводу (у платы был ADC)
+    const float meter = copterParams.value(copter::PARAM_CURRENT_METER);
+    TEST_ASSERT_TRUE(copterParams.setValue(copter::PARAM_CURRENT_METER, 0, 3));
+    applySettings();
+    for (uint8_t k = 0; k < 40; ++k)
+    {
+        port(Config::PORT_UART_RX[uart]).pushRx(frame(30, 2500));
+        run(rc, 0.01);
+    }
+    takeSerial();
+    TEST_ASSERT_TRUE(battery.config().currentFromEsc);
+    TEST_ASSERT_TRUE_MESSAGE(battery.amps() > 20.0f, std::to_string(battery.amps()).c_str());
+    TEST_ASSERT_TRUE(copterParams.setValue(copter::PARAM_CURRENT_METER, 0, meter));
+    applySettings();
+    takeSerial();
+    TEST_ASSERT_FALSE(battery.config().currentFromEsc);
+    escSensor.configure(0, 0.0f);
+    escSensorPort.close();
+}
+
 // 073, 075, 076: протокол, порядок выходов, min_command и холостые — из настроек.
 // Протокол и порядок — при включении (поменяли — перезагрузка), «стоп» и
 // холостые — сразу.
@@ -1522,6 +1596,7 @@ int main()
     RUN_TEST(test_dshot_commands_skips_and_missing_dma);
     RUN_TEST(test_dshot_eight_motors_timers_and_af);
     RUN_TEST(test_dshot_bidirectional_telemetry);
+    RUN_TEST(test_esc_sensor_wire);
     RUN_TEST(test_esc_protocol_order_and_min_command_from_settings);
     RUN_TEST(test_rx_telemetry_ibus_and_smartport_port);
     return UNITY_END();

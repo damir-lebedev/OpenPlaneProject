@@ -114,6 +114,7 @@ public:
         motorTelemetry = t;
         link.setMotorTelemetry(t);
     }
+    void setEscSensor(const copter::EscSensor* s) { link.setEscSensor(s); }
     // Регуляторы DShot: dshotprog в CLI, «dshot» приложения, MSP2_SEND_DSHOT_COMMAND.
     void setEscCommands(copter::IEscCommands* e) { cli.setEscCommands(e); }
     // SPI-флеш ящика (F405) — для flash_info.

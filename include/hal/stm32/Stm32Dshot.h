@@ -289,6 +289,10 @@ public:
         return attachedCount;
     }
 
+    // 092: бит телеметрии мотору i в следующем кадре — регулятор ответит по
+    // проводу TLM (copter/EscSensor.h); −1 — никому.
+    void requestTelemetry(int8_t i) { telemetryRequest = i; }
+
     // Раз в цикл: команды 0..1 (CopterOutputs::motor, меньше нуля — этот мотор
     // стоит); spinning = false — «стоп» (или команда из очереди). Пока очередь
     // не ушла (смена направления перед turtle mode) — моторы стоят.
@@ -309,7 +313,7 @@ public:
         for (uint8_t i = 0; i < motorCount; ++i)
         {
             Motor& m = motors[i];
-            bool telemetry = false;
+            bool telemetry = telemetryRequest == static_cast<int8_t>(i);
             uint16_t value;
             const uint16_t tone = tones.step(i, nowUs, tonesIdle);
             if (command != copter::dshot::STOP && (who == copter::dshot::CommandQueue::ALL || who == i))
@@ -329,6 +333,7 @@ public:
             m.value = value;
             m.frame = copter::dshot::frame(value, telemetry, bidir);
         }
+        telemetryRequest = -1;
         // сначала буферы всех таймеров, потом запуск подряд — кадры почти одновременно
         bool ready[MAX_TIMERS] = {};
         for (uint8_t g = 0; g < groupCount; ++g)
@@ -620,6 +625,7 @@ private:
     uint32_t sent = 0, skipped = 0;
     bool bidir = false;
     bool reversed = false;
+    int8_t telemetryRequest = -1;   // 092
     copter::dshot::CommandQueue queue;
     copter::dshot::ToneLanes tones;   // музыка моторами: тон на мотор, паузы — свои
     uint32_t stoppedSinceUs = 0;

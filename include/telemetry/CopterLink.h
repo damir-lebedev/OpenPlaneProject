@@ -12,6 +12,7 @@
 #include "copter/RcSetup.h"
 #include "copter/Rssi.h"
 #include "copter/Vtx.h"
+#include "copter/EscSensor.h"
 #include "hal/Platform.h"
 #include "rc/RcReceiver.h"
 #include "telemetry/FirmwareIdentity.h"
@@ -86,6 +87,8 @@ public:
     void setGuard(const copter::EscGuard* g) { guard = g; }
     // обороты и EDT регуляторов (dshot_edt) — строка "esc"
     void setMotorTelemetry(const copter::IMotorTelemetry* t) { motorTelemetry = t; }
+    // 092: телеметрия регуляторов по проводу TLM — в ту же строку "esc"
+    void setEscSensor(const copter::EscSensor* s) { escSensor = s; }
     void setRssi(const copter::Rssi* r) { rssi = r; }
     void setVtx(const copter::VtxController* controller) { vtx = controller; }
     // Куда рисуется OSD и что на порту очков (copter/DisplayPort.h) — в живые кадры.
@@ -649,18 +652,28 @@ private:
 
     // EDT регуляторов (dshot_edt): "esc":[[°C, В, А, статус], …] по моторам,
     // null — значение ещё не приходило; нет EDT ни от одного — строки нет.
+    // 092: по проводу TLM (serial_esc_uart) — [°C, В, А, null, мА·ч] и
+    // "escsrc":"uart"; у мотора, который по проводу не отвечает, — EDT.
     void escTelemetry(JsonWriter& w) const
     {
         using copter::EscExtTelemetry;
-        if (!motorTelemetry || !motorTelemetry->telemetryEnabled()) return;
-        const uint8_t n = motorTelemetry->telemetryMotors();
-        bool any = false;
-        for (uint8_t i = 0; i < n && !any; ++i) any = motorTelemetry->extended(i) != nullptr;
+        const bool edtOn = motorTelemetry && motorTelemetry->telemetryEnabled();
+        const uint8_t wire = escSensor && escSensor->freshCount() ? escSensor->motorCount() : 0;
+        const uint8_t n = wire ? wire : edtOn ? motorTelemetry->telemetryMotors() : 0;
+        bool any = wire > 0;
+        for (uint8_t i = 0; edtOn && i < n && !any; ++i) any = motorTelemetry->extended(i) != nullptr;
         if (!any) return;
+        if (wire) w.add(",\"escsrc\":\"uart\"");
         w.add(",\"esc\":[");
         for (uint8_t i = 0; i < n; ++i)
         {
-            const EscExtTelemetry* x = motorTelemetry->extended(i);
+            if (wire && escSensor->fresh(i))
+            {
+                const copter::EscSensorFrame& d = escSensor->motor(i).data;
+                w.add("%s[%d,%.2f,%.2f,null,%u]", i ? "," : "", d.temperatureC, d.volts, d.amps, static_cast<unsigned>(d.mah));
+                continue;
+            }
+            const EscExtTelemetry* x = edtOn && i < motorTelemetry->telemetryMotors() ? motorTelemetry->extended(i) : nullptr;
             w.add(i ? ",[" : "[");
             if (x && x->has(EscExtTelemetry::TEMPERATURE)) w.add("%d", x->temperatureC);
             else w.add("null");
@@ -1377,6 +1390,7 @@ private:
     const copter::BatteryMonitor* battery = nullptr;
     const copter::EscGuard* guard = nullptr;   // перегрузка по току (ovl, mma)
     const copter::IMotorTelemetry* motorTelemetry = nullptr;   // EDT -> "esc"
+    const copter::EscSensor* escSensor = nullptr;               // 092: провод TLM -> "esc"
     const copter::Rssi* rssi = nullptr;        // сила сигнала пульта (rssi, rssisrc)
     const copter::VtxController* vtx = nullptr;
     const copter::OsdOutputStatus* osdOut = nullptr;
