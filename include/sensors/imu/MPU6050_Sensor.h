@@ -96,8 +96,11 @@ public:
     // gyro_hardware_lpf (sensors/imu/HardwareLpf.h): NORMAL, OPTION_1, OPTION_2,
     // EXPERIMENTAL — DLPF_CFG гироскопа:
     // 1 = 188 Гц, 0 = 256 Гц (у чипа шире нет, OPTION_2 = OPTION_1), 7 = 3600 Гц.
-    static constexpr imu::HardwareLpfSpec HW_LPF[imu::HARDWARE_LPF_COUNT] = { { 188, 1900 }, { 256, 980 }, { 256, 980 }, { 3600, 170 } };
-    const imu::HardwareLpfSpec* hardwareLpfTable() const override { return HW_LPF; }
+    const imu::HardwareLpfSpec* hardwareLpfTable() const override
+    {
+        static constexpr imu::HardwareLpfSpec table[imu::HARDWARE_LPF_COUNT] = { { 188, 1900 }, { 256, 980 }, { 256, 980 }, { 3600, 170 } };
+        return table;   // не член класса: в C++11 (ESP32) тому нужно определение вне класса
+    }
     static constexpr uint8_t GYRO_DLPF[imu::HARDWARE_LPF_COUNT] = { 0x01, 0x00, 0x00, 0x07 };
 
 protected:

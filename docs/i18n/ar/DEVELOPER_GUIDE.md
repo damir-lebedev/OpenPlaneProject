@@ -198,6 +198,7 @@ src/stm32/main.cpp  — البرنامج الثابت لـ STM32H743 (مهام F
 | `ArmingManager.h` | ARM بالمفتاح SwA (انتقال OFF→ON والخانق في الأسفل + فحوص حساسات الوضع)، وDISARM فوري |
 | `FlightOutputState.h` | قيم PWM المطلوبة: `aileronLeft` و`aileronRight` و`elevator` و`rudder` و`throttle` (0..100% في أي اتجاه) و`motorReverse` و`escPulsesOff` (تنبيه المحرك) و`aux1` (الحمولة) و`aux2` (الكاميرا) |
 | `Beeper.h` | الصافرة: بوظيفة `BEEPER` أو «فُقد النموذج» على الأرض |
+| `LightController.h` | الأضواء (مخرج LIGHT، PWM من 0 إلى 255): الوضع `LIGHT_MODE`، الوظيفة `LIGHTS`، وميض عند فقدان الاتصال، «ابحث عني»، الفحص `light test` |
 | `GroundCalibration.h` | معايرة الطائرة على الأرض: حركة المفتاح، والخطوة 1 — الأفق (الذيل مرفوع)، والخطوة 2 — زاوية الوقوف؛ وتُحفظ عبر `ImuSensor::setGroundCalibration()` |
 | `SignalPlayer.h` | تنبيهات للطيار: إيماءة الأسطح، وتوقف نبضات ESC (فيعزف لحن الجاهزية، دون ARM فقط)، والصافرة/LED؛ والعدّ 1/2/3 |
 | `FlightOutputs.h` | جدول المخارج (`outputInfo()`: المفتاح والاسم والطرف وإلزاميته وحقل الحالة) وكل ما فوقه في حلقة: `begin()` و`write()` و`setFailsafe()` والحالة و`printPulseSelfTest()` |

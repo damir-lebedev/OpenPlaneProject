@@ -200,6 +200,17 @@ public:
 
     bool isBuzzerOn() const { return buzzer; }
 
+    // Пишет в плату только перемену: analogWrite/таймер не дёргаются каждый такт.
+    void setLight(uint8_t duty)
+    {
+        if (duty == light && lightWritten) return;
+        light = duty;
+        lightWritten = true;
+        board.setLight(duty);
+    }
+
+    uint8_t getLight() const { return light; }
+
 
 private:
 
@@ -207,4 +218,6 @@ private:
     bool attached[ServoChannel::COUNT] = {};
     FlightOutputState lastState;
     bool buzzer = false;
+    uint8_t light = 0;
+    bool lightWritten = false;
 };

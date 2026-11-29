@@ -6,6 +6,7 @@
 #include "config/Config.h"
 #include "hal/IBoard.h"
 #include "hal/stm32/Stm32I2CBus.h"
+#include "hal/stm32/Stm32LightOutput.h"
 #include "hal/stm32/Stm32ServoOutput.h"
 #include "hal/stm32/Stm32SpiBus.h"
 #include "hal/stm32/Stm32UartPort.h"
@@ -65,6 +66,7 @@ public:
 
         pinMode(pinOf(Config::PIN_BUZZER), OUTPUT);
         digitalWrite(pinOf(Config::PIN_BUZZER), LOW);
+        lightOut.begin();
     }
 
     II2CBus& i2c() override { return i2cBus; }
@@ -92,6 +94,8 @@ public:
         digitalWrite(pinOf(Config::PIN_BUZZER), on ? HIGH : LOW);
     }
 
+    void setLight(uint8_t duty) override { lightOut.write(duty); }
+
 
 private:
 
@@ -112,6 +116,7 @@ private:
     Stm32UartPort telemetryPort;   // самолёт: радиомодем MAVLink; коптер: MSP (очки)
 
     Stm32ServoOutput servos[ServoChannel::COUNT];
+    Stm32LightOutput lightOut{ Config::PIN_LIGHT };   // огни (PE13 на плате-носителе H743)
 
     static constexpr bool hasSecondBus() { return Config::PIN_I2C2_SDA >= 0 && Config::PIN_I2C2_SCL >= 0; }
     static constexpr bool hasExternalBus() { return Config::PIN_I2C_EXT_SDA >= 0 && Config::PIN_I2C_EXT_SCL >= 0; }

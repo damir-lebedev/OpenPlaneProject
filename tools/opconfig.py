@@ -66,6 +66,7 @@ NEED_TOKENS = {
     "aux1": "серво на AUX1",
     "aux2": "серво на AUX2",
     "buzzer": "пищалка",
+    "light": "выход огней LIGHT",
     "esc3d": "двунаправленный ESC",
 }
 SENSOR_CATEGORIES = ("imu", "baro", "mag", "airspeed", "gps", "camera")
@@ -766,7 +767,7 @@ def describe(src):
             "telemetry": tags.get("telemetry", "none"),
             "sensors": board_sensors(sensors, env["kit"]),
             "outputs": {"rudder": present("PIN_RUDDER"), "aux1": present("PIN_AUX1"), "aux2": present("PIN_AUX2"),
-                        "buzzer": present("PIN_BUZZER"), "screen": present("PIN_I2C2_SDA"),
+                        "buzzer": present("PIN_BUZZER"), "light": present("PIN_LIGHT"), "screen": present("PIN_I2C2_SDA"),
                         "battery": present("PIN_VBAT_ADC"), "gpsTx": present("PIN_GPS_TX")},
         }))
 

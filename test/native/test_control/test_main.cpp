@@ -16,6 +16,7 @@
 #include "control/FlapsController.h"
 #include "control/FlightOutputState.h"
 #include "control/FlightOutputs.h"
+#include "control/LightController.h"
 #include "control/MotorReverse.h"
 #include "control/ThrottleManager.h"
 #include "rc/RcChannelState.h"
@@ -579,6 +580,172 @@ void test_motor_reversed_swaps_forward_and_backward()
     TEST_ASSERT_EQUAL_UINT16(EscSignal::pulseUs(1500, Config::MOTOR_REVERSED, false), EscSignal::pulseUs(1500, false));
 }
 
+// ------------------------------------------------------------
+// Огни (control/LightController.h)
+// ------------------------------------------------------------
+
+namespace
+{
+    LightController::Settings lightSettings(Config::LightMode mode)
+    {
+        LightController::Settings s;
+        s.mode = mode;
+        s.dimPct = 40;
+        s.findMe = true;
+        s.findMeDelayMs = 10000;
+        return s;
+    }
+
+    // Сколько раз выход зажёгся (фронт 0 -> >0) за durationMs с шагом 2 мс.
+    unsigned lightFlashes(LightController& l, const LightController::Inputs& in, uint32_t& t, uint32_t durationMs)
+    {
+        unsigned rises = 0;
+        uint8_t prev = l.getDuty();
+        for (uint32_t end = t + durationMs; t < end; t += 2)
+        {
+            const uint8_t d = l.update(in, t);
+            if (d && !prev) rises++;
+            prev = d;
+        }
+        return rises;
+    }
+}
+
+void test_light_modes_on_dim_off_and_switch()
+{
+    LightController::Inputs in;
+    LightController on(lightSettings(Config::LightMode::ON));
+    TEST_ASSERT_EQUAL_UINT8(255, on.update(in, 1000));
+    LightController dim(lightSettings(Config::LightMode::DIM));
+    TEST_ASSERT_EQUAL_UINT8(102, dim.update(in, 1000));   // 40 % от 255
+    LightController off(lightSettings(Config::LightMode::OFF));
+    TEST_ASSERT_EQUAL_UINT8(0, off.update(in, 1000));
+
+    // Тумблер привязан: горит, только пока включён.
+    in.switchBound = true;
+    TEST_ASSERT_EQUAL_UINT8(0, on.update(in, 1002));
+    in.switchOn = true;
+    TEST_ASSERT_EQUAL_UINT8(255, on.update(in, 1004));
+    TEST_ASSERT_EQUAL_UINT8(0, LightController::pctToDuty(0));
+    TEST_ASSERT_EQUAL_UINT8(255, LightController::pctToDuty(150));
+}
+
+void test_light_strobe_is_double_flash_per_second()
+{
+    LightController l(lightSettings(Config::LightMode::STROBE));
+    LightController::Inputs in;
+    uint32_t t = 10000;
+    TEST_ASSERT_EQUAL_UINT(10, lightFlashes(l, in, t, 5000));   // 5 с — 5 двойных вспышек
+    // Вспышка 60 мс: на 30-й мс периода горит, на 100-й — пауза.
+    TEST_ASSERT_EQUAL_UINT8(255, l.update(in, 20030));
+    TEST_ASSERT_EQUAL_UINT8(0, l.update(in, 20100));
+    TEST_ASSERT_EQUAL_UINT8(255, l.update(in, 20180));
+    TEST_ASSERT_EQUAL_UINT8(0, l.update(in, 20500));
+}
+
+void test_light_status_follows_arm_and_autopilot()
+{
+    LightController l(lightSettings(Config::LightMode::STATUS));
+    LightController::Inputs in;
+    uint32_t t = 0;
+    TEST_ASSERT_EQUAL_UINT(2, lightFlashes(l, in, t, 4000));    // DISARM — раз в 2 с
+    in.armed = true;
+    TEST_ASSERT_EQUAL_UINT8(255, l.update(in, 4002));
+    TEST_ASSERT_EQUAL_UINT8(255, l.update(in, 4700));           // пилот рулит — горит
+    in.autonomous = true;
+    TEST_ASSERT_EQUAL_UINT8(0, l.update(in, 4700));             // автопилот — мигает 1 Гц
+    TEST_ASSERT_EQUAL_UINT8(255, l.update(in, 5200));
+}
+
+void test_light_failsafe_in_air_beats_switch_and_off_mode()
+{
+    LightController l(lightSettings(Config::LightMode::OFF));
+    LightController::Inputs in;
+    in.armed = true;
+    in.switchBound = true;   // тумблер выключен
+    uint32_t t = 0;
+    TEST_ASSERT_EQUAL_UINT(0, lightFlashes(l, in, t, 2000));
+    in.linkLost = true;
+    TEST_ASSERT_EQUAL_UINT(8, lightFlashes(l, in, t, 2000));   // строб 2 раза в секунду
+    TEST_ASSERT_TRUE(l.getPattern() == LightController::Pattern::FAILSAFE);
+    in.linkLost = false;
+    TEST_ASSERT_EQUAL_UINT8(0, l.update(in, t));
+
+    // Без «найди меня» потеря связи свет не трогает.
+    LightController::Settings s = lightSettings(Config::LightMode::OFF);
+    s.findMe = false;
+    LightController quiet(s);
+    in.linkLost = true;
+    t = 0;
+    TEST_ASSERT_EQUAL_UINT(0, lightFlashes(quiet, in, t, 2000));
+}
+
+void test_light_find_me_after_landing_and_lost_link_on_ground()
+{
+    LightController l(lightSettings(Config::LightMode::OFF));
+    LightController::Inputs in;
+    uint32_t t = 0;
+
+    // ARM на столе на 5 с — не полёт: после DISARM темно.
+    in.armed = true;
+    lightFlashes(l, in, t, 5000);
+    in.armed = false;
+    TEST_ASSERT_EQUAL_UINT(0, lightFlashes(l, in, t, 15000));
+
+    // Полёт 60 с, посадка: 10 с темно, потом тройные вспышки.
+    in.armed = true;
+    lightFlashes(l, in, t, 60000);
+    in.armed = false;
+    TEST_ASSERT_EQUAL_UINT(0, lightFlashes(l, in, t, 9900));
+    TEST_ASSERT_EQUAL_UINT(6, lightFlashes(l, in, t, 2100));
+    TEST_ASSERT_TRUE(l.getPattern() == LightController::Pattern::FIND_ME);
+    in.armed = true;                       // новый ARM гасит
+    TEST_ASSERT_EQUAL_UINT8(0, l.update(in, t));
+    in.armed = false;
+    TEST_ASSERT_EQUAL_UINT8(0, l.update(in, t + 20000));
+
+    // Связь потеряна на земле: через 10 с — «найди меня».
+    LightController g(lightSettings(Config::LightMode::OFF));
+    in.linkLost = true;
+    t = 100000;
+    TEST_ASSERT_EQUAL_UINT(0, lightFlashes(g, in, t, 9900));
+    TEST_ASSERT_GREATER_THAN(0, lightFlashes(g, in, t, 1200));
+    in.linkLost = false;
+    TEST_ASSERT_EQUAL_UINT8(0, g.update(in, t));
+}
+
+void test_light_test_runs_only_disarmed_and_ends()
+{
+    LightController l(lightSettings(Config::LightMode::OFF));
+    LightController::Inputs in;
+    l.update(in, 1000);
+    TEST_ASSERT_TRUE(l.startTest(1000));
+    TEST_ASSERT_EQUAL_UINT8(255, l.update(in, 1500));
+    TEST_ASSERT_EQUAL_UINT8(102, l.update(in, 2500));
+    uint32_t t = 3000;
+    TEST_ASSERT_EQUAL_UINT(4, lightFlashes(l, in, t, 1600));   // 2 двойные вспышки
+    TEST_ASSERT_EQUAL_UINT8(0, l.update(in, 4950));
+    TEST_ASSERT_TRUE(l.getPattern() == LightController::Pattern::OFF);
+
+    in.armed = true;
+    l.update(in, 5000);
+    TEST_ASSERT_FALSE(l.startTest(5000));
+    TEST_ASSERT_EQUAL_UINT8(0, l.update(in, 5100));
+}
+
+void test_flight_outputs_write_light_only_on_change()
+{
+    FakeBoard board;
+    FlightOutputs outputs(board);
+    outputs.setLight(0);
+    outputs.setLight(0);
+    outputs.setLight(200);
+    outputs.setLight(200);
+    TEST_ASSERT_EQUAL_UINT(2, board.lightWrites);
+    TEST_ASSERT_EQUAL_UINT8(200, board.light);
+    TEST_ASSERT_EQUAL_UINT8(200, outputs.getLight());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -608,5 +775,12 @@ int main()
     RUN_TEST(test_motor_reverse_changes_only_when_disarmed_and_blocks_arm_while_settling);
     RUN_TEST(test_arming_refuses_with_external_block_reason);
     RUN_TEST(test_pulse_self_test_reports_match_mismatch_and_missing);
+    RUN_TEST(test_light_modes_on_dim_off_and_switch);
+    RUN_TEST(test_light_strobe_is_double_flash_per_second);
+    RUN_TEST(test_light_status_follows_arm_and_autopilot);
+    RUN_TEST(test_light_failsafe_in_air_beats_switch_and_off_mode);
+    RUN_TEST(test_light_find_me_after_landing_and_lost_link_on_ground);
+    RUN_TEST(test_light_test_runs_only_disarmed_and_ends);
+    RUN_TEST(test_flight_outputs_write_light_only_on_change);
     return UNITY_END();
 }

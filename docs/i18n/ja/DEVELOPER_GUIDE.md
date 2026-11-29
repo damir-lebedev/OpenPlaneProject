@@ -188,6 +188,7 @@ src/stm32/main.cpp  — STM32H743 のファームウェア（FreeRTOS のタス�
 | `ArmingManager.h` | SwA スイッチによる ARM（スロットルが最低位置のときの OFF→ON 切り替え＋そのモードに必要なセンサーの検査）、DISARM は即時 |
 | `FlightOutputState.h` | 目標の PWM：`aileronLeft`、`aileronRight`、`elevator`、`rudder`、`throttle`（どちらの方向でも 0..100%）、`motorReverse`、`escPulsesOff`（モーターの合図）、`aux1`（ペイロード）、`aux2`（カメラ） |
 | `Beeper.h` | ブザー：`BEEPER` 機能による鳴動、または地上での「機体ロスト」 |
+| `LightController.h` | ライト（LIGHT 出力、PWM 0..255）：モード `LIGHT_MODE`、機能 `LIGHTS`、通信途絶時のストロボ、「ここだよ」、チェック `light test` |
 | `GroundCalibration.h` | 機体の地上校正：スイッチ操作、ステップ 1 は水平基準（尾部を上げる）、ステップ 2 は駐機姿勢。`ImuSensor::setGroundCalibration()` で保存 |
 | `SignalPlayer.h` | パイロットへの合図：舵面のうなずき、ESC のパルス停止（ESC が準備完了のメロディを鳴らす、ARM なしのときだけ）、ブザー / LED。回数 1/2/3 |
 | `FlightOutputs.h` | 出力のテーブル（`outputInfo()`：キー、名前、ピン、必須かどうか、状態フィールド）と、その上でループ処理されるすべて：`begin()`、`write()`、`setFailsafe()`、状態、`printPulseSelfTest()` |

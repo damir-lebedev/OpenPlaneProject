@@ -188,6 +188,7 @@ Les règles qui gardent l’architecture propre :
 | `ArmingManager.h` | ARM par l’interrupteur SwA (une transition OFF→ON avec les gaz en bas + les vérifications des capteurs du mode), DISARM instantané |
 | `FlightOutputState.h` | Les PWM voulus : `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100 % dans un sens comme dans l’autre), `motorReverse`, `escPulsesOff` (signal moteur), `aux1` (charge utile), `aux2` (caméra) |
 | `Beeper.h` | Le buzzer : par la fonction `BEEPER` ou « modèle perdu » au sol |
+| `LightController.h` | Feux (sortie LIGHT, PWM 0..255) : mode `LIGHT_MODE`, fonction `LIGHTS`, stroboscope en perte de liaison, « trouve-moi », test `light test` |
 | `GroundCalibration.h` | La calibration au sol de l’avion : geste à l’interrupteur, étape 1 — l’horizon (queue levée), étape 2 — l’assiette au sol ; enregistrée via `ImuSensor::setGroundCalibration()` |
 | `SignalPlayer.h` | Les signaux au pilote : hochement des gouvernes, pause des impulsions de l’ESC (il joue sa mélodie de disponibilité, seulement sans ARM), buzzer/LED ; compte 1/2/3 |
 | `FlightOutputs.h` | Le tableau des sorties (`outputInfo()` : clé, nom, broche, caractère obligatoire, champ d’état) et tout ce qui se fait par-dessus en boucle : `begin()`, `write()`, `setFailsafe()`, état, `printPulseSelfTest()` |

@@ -97,8 +97,11 @@ public:
     // gyro_hardware_lpf (sensors/imu/HardwareLpf.h): NORMAL, OPTION_1, OPTION_2,
     // EXPERIMENTAL — GYRO_UI_LPFBW_SEL при ODR 1.6 кГц:
     // 1 = ODR/4, 0 = фильтр в обход (шире чип не умеет — остальные пункты так же).
-    static constexpr imu::HardwareLpfSpec HW_LPF[imu::HARDWARE_LPF_COUNT] = { { 400, 500 }, { 800, 250 }, { 800, 250 }, { 800, 250 } };
-    const imu::HardwareLpfSpec* hardwareLpfTable() const override { return HW_LPF; }
+    const imu::HardwareLpfSpec* hardwareLpfTable() const override
+    {
+        static constexpr imu::HardwareLpfSpec table[imu::HARDWARE_LPF_COUNT] = { { 400, 500 }, { 800, 250 }, { 800, 250 }, { 800, 250 } };
+        return table;   // не член класса: в C++11 (ESP32) тому нужно определение вне класса
+    }
 
 protected:
 

@@ -371,6 +371,14 @@ public:
         if (on != buzzer) buzzerChanges++;
         buzzer = on;
     }
+
+    uint8_t light = 0;
+    unsigned lightWrites = 0;
+    void setLight(uint8_t duty) override
+    {
+        lightWrites++;
+        light = duty;
+    }
 };
 
 #if !defined(BOARD_STM32H743)

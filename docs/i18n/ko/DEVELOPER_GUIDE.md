@@ -188,6 +188,7 @@ src/stm32/main.cpp  — STM32H743 펌웨어(FreeRTOS 태스크, MAVLink)
 | `ArmingManager.h` | SwA 스위치로 ARM(스로틀을 맨 아래에 둔 상태에서 OFF→ON 전환 + 해당 모드에 필요한 센서 점검), DISARM은 즉시 |
 | `FlightOutputState.h` | 원하는 PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle`(어느 방향이든 0..100%), `motorReverse`, `escPulsesOff`(모터 알림), `aux1`(페이로드), `aux2`(카메라) |
 | `Beeper.h` | 부저: `BEEPER` 기능에 의해, 또는 지상에서 “기체 분실” 시 울림 |
+| `LightController.h` | 조명(LIGHT 출력, PWM 0..255): 모드 `LIGHT_MODE`, 기능 `LIGHTS`, 통신 두절 시 스트로브, “나 찾기”, 점검 `light test` |
 | `GroundCalibration.h` | 비행기 지상 캘리브레이션: 스위치 동작, 1단계는 수평 기준(꼬리 들기), 2단계는 주기 자세. `ImuSensor::setGroundCalibration()`으로 저장 |
 | `SignalPlayer.h` | 파일럿에게 보내는 알림: 조종면 끄덕임, ESC 펄스 멈춤(ESC가 준비 완료 멜로디를 냄, ARM이 아닐 때만), 부저/LED. 횟수 1/2/3 |
 | `FlightOutputs.h` | 출력 표(`outputInfo()`: 키, 이름, 핀, 필수 여부, 상태 필드)와 그 위에서 루프로 처리하는 모든 것: `begin()`, `write()`, `setFailsafe()`, 상태, `printPulseSelfTest()` |

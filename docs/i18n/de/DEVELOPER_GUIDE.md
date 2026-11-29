@@ -188,6 +188,7 @@ Die Regeln, die die Architektur sauber halten:
 | `ArmingManager.h` | ARM über den Schalter SwA (ein Wechsel OFF→ON bei Gas unten + die Sensorprüfungen des Modus), DISARM sofort |
 | `FlightOutputState.h` | Die gewünschten PWM-Werte: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100 % in beide Richtungen), `motorReverse`, `escPulsesOff` (Motorsignal), `aux1` (Last), `aux2` (Kamera) |
 | `Beeper.h` | Der Summer: über die Funktion `BEEPER` oder „Modell verloren“ am Boden |
+| `LightController.h` | Lichter (Ausgang LIGHT, PWM 0..255): Modus `LIGHT_MODE`, Funktion `LIGHTS`, Blitzer bei Verbindungsverlust, „Finde mich“, Test `light test` |
 | `GroundCalibration.h` | Bodenkalibrierung des Flugzeugs: Schaltergeste, Schritt 1 – Horizont (Heck hoch), Schritt 2 – Standlage; speichert über `ImuSensor::setGroundCalibration()` |
 | `SignalPlayer.h` | Signale an den Piloten: Rudernicken, ESC-Impulspause (der Regler spielt die Bereitschaftsmelodie, nur ohne ARM), Summer/LED; Zählung 1/2/3 |
 | `FlightOutputs.h` | Die Tabelle der Ausgänge (`outputInfo()`: Schlüssel, Name, Pin, Pflichtangabe, Statusfeld) und alles, was in einer Schleife darübergelegt ist: `begin()`, `write()`, `setFailsafe()`, Status, `printPulseSelfTest()` |

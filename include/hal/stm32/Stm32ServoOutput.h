@@ -105,11 +105,11 @@ public:
         return static_cast<int32_t>(width);
     }
 
-
-private:
-
     static constexpr uint32_t FREQUENCY_HZ = 50;
     static constexpr uint32_t PERIOD_US = 1000000 / FREQUENCY_HZ;
+
+
+private:
 
     // Сколько разных таймеров могут занять сервовыходы. Пять выходов
     // текущей распиновки сидят на двух (TIM2, TIM4).
@@ -122,7 +122,11 @@ private:
     uint16_t rangeMaxUs = 2000;
     bool attached = false;
 
-    // Общий для всех выходов пул: один HardwareTimer на TIMx.
+
+public:
+
+    // Общий для всех выходов пул: один HardwareTimer на TIMx (его же
+    // берёт выход огней Stm32LightOutput — LIGHT и AUX2 сидят на TIM1).
     // Период задаётся один раз, при первом выходе на этом таймере;
     // setOverflow() в MICROSEC_FORMAT сам подбирает делитель под
     // 16-битный счётчик (и для 32-битного TIM2 тоже): при тактовой

@@ -226,6 +226,7 @@ Bind::knob   (Channels::VRB, Knob::CRUISE_SPEED),
 | `TURN_COORDINATION` | 转弯时方向舵跟进，坡度中抬头 | 在导航模式中始终开启 |
 | `MOTOR_KILL` | 任何模式下都关闭电机，自动模式也一样 | 优先于任何模式和油门 |
 | `BEEPER` | “我在这里”蜂鸣器 | 不接开关也会自己鸣叫：在地面上，信号丢失超过 10 s |
+| `LIGHTS` | LIGHT 输出上的灯光，模式 — `LIGHT_MODE` | 不接开关时常亮；信号丢失和“找到我”优先于开关 |
 | `PAYLOAD_DROP` | 开关接通期间 AUX1 舵机打开 | 1000 µs 关闭，2000 打开 |
 | `GEOFENCE` | 距返航点超过 500 m 或高度超过 120 m——RTH | `GEOFENCE_ALWAYS_ON`——不需要开关 |
 | `HOME_RESET` | 返航点 = 当前位置（开关接通的那一刻） | 仅在 GPS 良好时 |

@@ -226,6 +226,7 @@ Vingarna plana, nosen +8°, gas 70 % – ur vilken spiral som helst. Tappat orie
 | `TURN_COORDINATION` | sidroder in i svängen, nosen upp i krängningen | alltid på i navigeringslägena |
 | `MOTOR_KILL` | motorn är av i alla lägen, även de automatiska | går före alla lägen och gasen |
 | `BEEPER` | ”jag är här”-summern | utan brytare piper den av sig själv: på marken, förbindelsen bruten > 10 s |
+| `LIGHTS` | ljus/strålkastare på utgången LIGHT, läge — `LIGHT_MODE` | utan brytare alltid på; bruten förbindelse och ”hitta mig” går före brytaren |
 | `PAYLOAD_DROP` | AUX1-servot är öppet så länge brytaren är på | 1000 µs stängt, 2000 öppet |
 | `GEOFENCE` | längre bort än 500 m från hempunkten eller högre än 120 m – RTH | `GEOFENCE_ALWAYS_ON` – utan brytare |
 | `HOME_RESET` | hempunkt = den aktuella punkten (i det ögonblick brytaren slås på) | bara med bra GPS |

@@ -66,6 +66,7 @@ enum class Feature : uint8_t
     HOME_RESET,         // дом = текущая точка (по включению тумблера)  @needs(gps)
     CAMERA_STAB,        // камера (серво AUX2) держит угол к горизонту  @needs(aux2, imu)
     MOTOR_REVERSE,      // мотор назад (двунаправленный ESC); переключается только в DISARM  @needs(esc3d)
+    LIGHTS,             // огни/фара включены (режим — LIGHT_MODE)  @needs(light)
     COUNT
 };
 
@@ -135,6 +136,7 @@ namespace AutopilotNames
             case Feature::TURN_COORDINATION: return "TURN_COORD";
             case Feature::MOTOR_KILL:        return "MOTOR_KILL";
             case Feature::BEEPER:            return "BEEPER";
+            case Feature::LIGHTS:            return "LIGHTS";
             case Feature::PAYLOAD_DROP:      return "PAYLOAD_DROP";
             case Feature::GEOFENCE:          return "GEOFENCE";
             case Feature::HOME_RESET:        return "HOME_RESET";

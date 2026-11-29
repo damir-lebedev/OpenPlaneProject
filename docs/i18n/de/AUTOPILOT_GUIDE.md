@@ -226,6 +226,7 @@ Flügel waagerecht, Nase +8°, Gas 70 % – aus jeder Spirale. Orientierung verl
 | `TURN_COORDINATION` | Seitenruder in die Kurve, Nase hoch in der Schräglage | in den Navigationsmodi immer eingeschaltet |
 | `MOTOR_KILL` | Motor in jedem Modus aus, auch in den automatischen | stärker als jeder Modus und das Gas |
 | `BEEPER` | Summer „Ich bin hier“ | ohne Schalter piept er von selbst: am Boden, Verbindung verloren > 10 s |
+| `LIGHTS` | Lichter/Scheinwerfer am Ausgang LIGHT, Modus — `LIGHT_MODE` | ohne Schalter immer an; Verbindungsverlust und „Finde mich“ — über dem Schalter |
 | `PAYLOAD_DROP` | Servo AUX1 offen, solange der Schalter eingeschaltet ist | 1000 µs geschlossen, 2000 offen |
 | `GEOFENCE` | weiter als 500 m vom Startpunkt oder höher als 120 m – RTH | `GEOFENCE_ALWAYS_ON` – ohne Schalter |
 | `HOME_RESET` | Startpunkt = aktueller Punkt (im Moment des Einschaltens des Schalters) | nur bei gutem GPS |

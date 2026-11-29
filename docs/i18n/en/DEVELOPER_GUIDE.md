@@ -199,6 +199,7 @@ The rules that keep the architecture clean:
 | `ArmingManager.h` | ARM with the SwA switch (an OFF→ON transition with the throttle down + the mode's sensor checks), instant DISARM |
 | `FlightOutputState.h` | The desired PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100% in either direction), `motorReverse`, `escPulsesOff` (motor signal), `aux1` (payload), `aux2` (camera) |
 | `Beeper.h` | The buzzer: by the `BEEPER` function or “model lost” on the ground |
+| `LightController.h` | Lights (LIGHT output, PWM 0..255): `LIGHT_MODE`, the `LIGHTS` function, strobe on link loss, “find me”, the `light test` check |
 | `GroundCalibration.h` | Ground calibration of the airplane: switch gesture, step 1 — the horizon (tail up), step 2 — the parking attitude; saves through `ImuSensor::setGroundCalibration()` |
 | `SignalPlayer.h` | Signals to the pilot: control-surface nod, ESC pulse pause (the ESC plays its ready tune, only without ARM), buzzer/LED; the count 1/2/3 |
 | `FlightOutputs.h` | The output table (`outputInfo()`: key, name, pin, whether it is mandatory, the state field) and everything on top of it in a loop: `begin()`, `write()`, `setFailsafe()`, status, `printPulseSelfTest()` |

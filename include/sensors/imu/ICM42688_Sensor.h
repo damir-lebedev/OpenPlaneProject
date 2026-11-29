@@ -98,8 +98,11 @@ public:
     // gyro_hardware_lpf (sensors/imu/HardwareLpf.h): NORMAL, OPTION_1, OPTION_2,
     // EXPERIMENTAL — UI-фильтр гироскопа (GYRO_ACCEL_CONFIG0[3:0]) при ODR 1 кГц:
     // 1 = ODR/4, 0 = ODR/2, 14 и 15 — режимы «малой задержки» (Low Latency).
-    static constexpr imu::HardwareLpfSpec HW_LPF[imu::HARDWARE_LPF_COUNT] = { { 250, 500 }, { 500, 250 }, { 500, 150 }, { 1000, 80 } };
-    const imu::HardwareLpfSpec* hardwareLpfTable() const override { return HW_LPF; }
+    const imu::HardwareLpfSpec* hardwareLpfTable() const override
+    {
+        static constexpr imu::HardwareLpfSpec table[imu::HARDWARE_LPF_COUNT] = { { 250, 500 }, { 500, 250 }, { 500, 150 }, { 1000, 80 } };
+        return table;   // не член класса: в C++11 (ESP32) тому нужно определение вне класса
+    }
     static constexpr uint8_t GYRO_UI_BW[imu::HARDWARE_LPF_COUNT] = { 0x01, 0x00, 0x0E, 0x0F };
     // акселерометр — всегда ODR/4 (верхняя тетрада)
     static uint8_t gyroAccelConfig0() { return 0x10 | GYRO_UI_BW[imu::hardwareLpfIndex(Config::IMU_WIDE_BANDWIDTH)]; }

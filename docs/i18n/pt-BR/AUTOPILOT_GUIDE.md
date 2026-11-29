@@ -226,6 +226,7 @@ Asas niveladas, nariz a +8°, acelerador a 70 %: sai de qualquer espiral. Perdeu
 | `TURN_COORDINATION` | leme para dentro da curva, nariz para cima na inclinação | sempre ligada nos modos de navegação |
 | `MOTOR_KILL` | motor desligado em qualquer modo, até nos automáticos | mais forte que qualquer modo e que o acelerador |
 | `BEEPER` | buzzer "estou aqui" | sem chave, apita sozinho: no solo, com o link perdido > 10 s |
+| `LIGHTS` | luzes/farol na saída LIGHT, modo — `LIGHT_MODE` | sem chave sempre acesas; perda de link e “me encontre” — acima da chave |
 | `PAYLOAD_DROP` | servo AUX1 aberto enquanto a chave estiver ligada | 1000 µs fechado, 2000 aberto |
 | `GEOFENCE` | a mais de 500 m do ponto de origem ou acima de 120 m: RTH | `GEOFENCE_ALWAYS_ON`: sem chave |
 | `HOME_RESET` | ponto de origem = ponto atual (no momento em que a chave é ligada) | só com GPS bom |

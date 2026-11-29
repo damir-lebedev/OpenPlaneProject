@@ -154,6 +154,16 @@ public:
     }
 
     const PilotInputs& getInputs() const { return inputs; }
+
+    // Функция привязана к тумблеру (есть в таблице).
+    bool isBound(Feature f) const
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (bindings[i].kind == Binding::Kind::FEATURE && bindings[i].feature == f) return true;
+        }
+        return false;
+    }
     size_t size() const { return count; }
     const Binding& binding(size_t i) const { return bindings[i]; }
 

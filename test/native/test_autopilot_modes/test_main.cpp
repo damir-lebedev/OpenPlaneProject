@@ -1094,6 +1094,41 @@ void test_lost_model_beeps_after_link_loss_on_ground()
     TEST_ASSERT_TRUE(plane.controller.isLostModelBeeping());
 }
 
+void test_light_switch_failsafe_strobe_and_studio_test()
+{
+    static constexpr Binding TABLE[] = { Bind::feature(Channels::SWD, Feature::LIGHTS) };
+    Plane<1> plane(TABLE);
+    RcChannels rc;
+    plane.tick(rc);
+    TEST_ASSERT_EQUAL_UINT8(0, plane.board.light);          // тумблер выключен
+
+    // Проверка из Studio — на земле, поверх тумблера.
+    plane.controller.requestLightTest();
+    plane.tick(rc);
+    TEST_ASSERT_TRUE(plane.controller.getLights().getPattern() == LightController::Pattern::TEST);
+    TEST_ASSERT_EQUAL_UINT8(255, plane.board.light);
+    for (int i = 0; i < 2000; ++i) plane.tick(rc);          // 4 с — проверка кончилась
+    TEST_ASSERT_EQUAL_UINT8(0, plane.board.light);
+
+    rc.set(Channels::SWD, 2000);
+    plane.tick(rc);
+    TEST_ASSERT_TRUE(plane.controller.getLights().getPattern() ==
+                     (Config::LIGHT_MODE == Config::LightMode::OFF ? LightController::Pattern::OFF
+                                                                    : LightController::Pattern::STROBE));
+
+    // В воздухе пропала связь — строб, даже если тумблер выключен.
+    rc.set(Channels::SWD, 1000);
+    plane.arm(rc);
+    rc.set(Channels::ARM, 2000);
+    plane.tick(rc);
+    TEST_ASSERT_TRUE(plane.controller.isArmed());
+    plane.controller.requestLightTest();                    // в ARM не запускается
+    plane.tick(rc);
+    TEST_ASSERT_TRUE(plane.controller.getLights().getPattern() == LightController::Pattern::OFF);
+    for (int i = 0; i < 1000; ++i) plane.tickWithoutFrame();
+    TEST_ASSERT_TRUE(plane.controller.getLights().getPattern() == LightController::Pattern::FAILSAFE);
+}
+
 void test_failsafe_rth_keeps_motor_and_payload_closed()
 {
     static constexpr Binding TABLE[] = { Bind::feature(Channels::SWD, Feature::PAYLOAD_DROP) };
@@ -1159,5 +1194,6 @@ int main()
     RUN_TEST(test_airbrake_flap_knob_camera_stab_and_beeper);
     RUN_TEST(test_lost_model_beeps_after_link_loss_on_ground);
     RUN_TEST(test_failsafe_rth_keeps_motor_and_payload_closed);
+    RUN_TEST(test_light_switch_failsafe_strobe_and_studio_test);
     return UNITY_END();
 }

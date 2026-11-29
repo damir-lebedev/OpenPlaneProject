@@ -16,6 +16,7 @@
 #include "control/GyroStickCalibration.h"
 #include "control/MotorReverse.h"
 #include "control/SignalPlayer.h"
+#include "control/LightController.h"
 #include "control/ThrottleManager.h"
 #include "control/ThrottleRamp.h"
 #include "rc/RcReceiver.h"
@@ -126,6 +127,7 @@ public:
         updateCalibration(rc, receiverFailsafe, nowMs);
         outputs.setBuzzer(beeper.update(in.has(Feature::BEEPER), arming.isArmed(), receiverFailsafe, nowMs) ||
                           signals.light(nowMs));
+        updateLights(in, receiverFailsafe, nowMs);
 
         if (receiverFailsafe)
         {
@@ -221,6 +223,11 @@ public:
     const MotorReverse& getMotorReverse() const { return reverse; }
     const GroundCalibration& getCalibration() const { return calibration; }
     const SignalPlayer& getSignals() const { return signals; }
+    const LightController& getLights() const { return lights; }
+
+    // «Проверить свет» из Studio (AppLink, другая задача): флаг, такт
+    // полёта сам запустит проверку. В ARM проверка не запускается.
+    void requestLightTest() { lightTestRequested = true; }
 
 
 private:
@@ -238,6 +245,8 @@ private:
     MotorReverse reverse;
     GroundCalibration calibration;
     SignalPlayer signals;
+    LightController lights;
+    volatile bool lightTestRequested = false;
     ThrottleRamp throttleRamp;
     GyroStickCalibration gyroStick;
     bool armSwitchWasOn = false;
@@ -310,6 +319,29 @@ private:
         if (in.has(Feature::FLAPS)) return Config::FLAPS_DEPLOYED_US;
         if (in.isBound(Knob::FLAPS)) return (in.knob(Knob::FLAPS) + 1.0f) * 0.5f * Config::FLAPS_DEPLOYED_US;
         return 0.0f;
+    }
+
+    // Огни: режим LIGHT_MODE, тумблер LIGHTS, «найди меня», проверка из Studio.
+    void updateLights(const PilotInputs& in, bool receiverFailsafe, uint32_t nowMs)
+    {
+        const bool armed = arming.isArmed();
+        if (lightTestRequested)
+        {
+            lightTestRequested = false;
+            if (!armed) lights.startTest(nowMs);
+        }
+
+        LightController::Inputs li;
+        li.armed = armed;
+        li.linkLost = receiverFailsafe;
+        if (autopilot)
+        {
+            const AutopilotMode m = autopilot->getMode();
+            li.autonomous = m != MODE_MANUAL && m != MODE_STABILIZE && m != MODE_ACRO && m != MODE_ALT_HOLD;
+        }
+        li.switchBound = switches && switches->isBound(Feature::LIGHTS);
+        li.switchOn = in.has(Feature::LIGHTS);
+        outputs.setLight(lights.update(li, nowMs));
     }
 
     // Калибровка: жест тумблером (только связь есть и без ARM), шаги,

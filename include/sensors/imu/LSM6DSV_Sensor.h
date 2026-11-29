@@ -119,8 +119,11 @@ public:
     // gyro_hardware_lpf (sensors/imu/HardwareLpf.h): NORMAL, OPTION_1, OPTION_2,
     // EXPERIMENTAL — LPF1 гироскопа при ODR 960 Гц:
     // NORMAL — LPF1 с самой широкой полосой (код 0), остальные — LPF1 выключен.
-    static constexpr imu::HardwareLpfSpec HW_LPF[imu::HARDWARE_LPF_COUNT] = { { 280, 800 }, { 450, 400 }, { 450, 400 }, { 450, 400 } };
-    const imu::HardwareLpfSpec* hardwareLpfTable() const override { return HW_LPF; }
+    const imu::HardwareLpfSpec* hardwareLpfTable() const override
+    {
+        static constexpr imu::HardwareLpfSpec table[imu::HARDWARE_LPF_COUNT] = { { 280, 800 }, { 450, 400 }, { 450, 400 }, { 450, 400 } };
+        return table;   // не член класса: в C++11 (ESP32) тому нужно определение вне класса
+    }
     static uint8_t ctrl7() { return imu::hardwareLpfIndex(Config::IMU_WIDE_BANDWIDTH) == 0 ? CTRL7_LPF1_G_EN : 0x00; }
 
 protected:

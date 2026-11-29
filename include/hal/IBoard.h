@@ -108,6 +108,9 @@ public:
     // реализовывать не нужно.
     virtual void setBuzzer(bool on) { (void)on; }
 
+    // Огни (Config::PIN_LIGHT, ШИМ): 0 — выкл, 255 — полная яркость.
+    virtual void setLight(uint8_t duty) { (void)duty; }
+
 
 private:
 

@@ -226,6 +226,7 @@ Bind::knob   (Channels::VRB, Knob::CRUISE_SPEED),
 | `TURN_COORDINATION` | 선회 방향으로 방향타, 뱅크에서 기수를 위로 | 내비게이션 모드에서는 항상 켜짐 |
 | `MOTOR_KILL` | 어떤 모드에서도, 자동 모드에서도 모터를 끔 | 어떤 모드와 스로틀보다도 강함 |
 | `BEEPER` | "나 여기 있어" 부저 | 스위치가 없어도 스스로 울림: 지상에서, 통신 두절이 10초 넘게 이어질 때 |
+| `LIGHTS` | LIGHT 출력의 조명, 모드 — `LIGHT_MODE` | 스위치가 없으면 항상 켜짐; 통신 두절과 “나 찾기”는 스위치보다 우선 |
 | `PAYLOAD_DROP` | 스위치가 켜져 있는 동안 AUX1 서보가 열림 | 1000 µs 닫힘, 2000 열림 |
 | `GEOFENCE` | 홈에서 500 m보다 멀거나 120 m보다 높으면 RTH | `GEOFENCE_ALWAYS_ON` — 스위치 없이 항상 켜짐 |
 | `HOME_RESET` | 홈 = 현재 지점(스위치를 켠 순간의 위치) | GPS가 좋을 때만 |

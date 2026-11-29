@@ -199,6 +199,7 @@ Reglerna som håller arkitekturen ren:
 | `ArmingManager.h` | ARM med brytaren SwA (en övergång OFF→ON med gasen i botten + lägets sensorkontroller), omedelbar DISARM |
 | `FlightOutputState.h` | Önskad PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100 % åt vilket håll som helst), `motorReverse`, `escPulsesOff` (motorsignal), `aux1` (last), `aux2` (kamera) |
 | `Beeper.h` | Summern: via funktionen `BEEPER` eller ”modellen borttappad” på marken |
+| `LightController.h` | Ljus (utgången LIGHT, PWM 0..255): läge `LIGHT_MODE`, funktionen `LIGHTS`, strobe vid bruten förbindelse, ”hitta mig”, kontrollen `light test` |
 | `GroundCalibration.h` | Markkalibrering av flygplanet: brytargest, steg 1 – horisonten (stjärten upp), steg 2 – markläget; sparas via `ImuSensor::setGroundCalibration()` |
 | `SignalPlayer.h` | Signaler till piloten: rodren nickar, ESC-pulspaus (ESC:n spelar sin redo-melodi, bara utan ARM), summer/LED; räkning 1/2/3 |
 | `FlightOutputs.h` | Utgångstabellen (`outputInfo()`: nyckel, namn, stift, om den är obligatorisk, tillståndsfältet) och allt ovanpå den i en slinga: `begin()`, `write()`, `setFailsafe()`, status, `printPulseSelfTest()` |

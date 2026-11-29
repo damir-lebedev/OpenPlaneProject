@@ -164,6 +164,7 @@ namespace Config
     constexpr int8_t PIN_AUX1   = 33;
     constexpr int8_t PIN_AUX2   = 15;
     constexpr int8_t PIN_BUZZER = 2;
+    constexpr int8_t PIN_LIGHT = -1;   // выход огней (control/LightController.h) — не разведён
 
     // IMU — модуль на проводах: его оси задаёт IMU_ROTATION_CW_DEG,
     // калибровка установки ('o') — по желанию.
@@ -231,6 +232,7 @@ namespace Config
     constexpr int8_t PIN_AUX1   = -1;
     constexpr int8_t PIN_AUX2   = -1;
     constexpr int8_t PIN_BUZZER = -1;
+    constexpr int8_t PIN_LIGHT = -1;   // выход огней (control/LightController.h) — не разведён
 
     // IMU — модуль на проводах: его оси задаёт IMU_ROTATION_CW_DEG,
     // калибровка установки ('o') — по желанию.
@@ -291,6 +293,7 @@ namespace Config
 
     // Пищалка, батарея и датчик тока — площадки платы.
     constexpr int16_t PIN_BUZZER      = PA15;  // площадки BZ+/BZ−, активная пищалка @fixed
+    constexpr int16_t PIN_LIGHT = -1;  // выход огней (control/LightController.h) — не разведён @fixed
     constexpr int16_t PIN_VBAT_ADC    = PC0;   // делитель батареи на плате @fixed
     constexpr int16_t PIN_CURRENT_ADC = PC1;   // вход датчика тока, площадка Curr @fixed
 
@@ -361,6 +364,7 @@ namespace Config
     constexpr int16_t PIN_SPI_CS_BARO     = -1;           // барометр на I2C @fixed
 
     constexpr int16_t PIN_BUZZER      = OPB_BEEPER;    // @fixed
+    constexpr int16_t PIN_LIGHT = -1;  // выход огней (control/LightController.h) — не разведён @fixed
     constexpr int16_t PIN_VBAT_ADC    = OPB_ADC_VBAT;  // @fixed
     constexpr int16_t PIN_CURRENT_ADC = OPB_ADC_CURR;  // @fixed
 
@@ -447,6 +451,9 @@ namespace Config
     constexpr int16_t PIN_AUX1        = PD15;  // TIM4_CH4 — серво-выход
     constexpr int16_t PIN_AUX2        = PE9;   // TIM1_CH1 — серво-выход
     constexpr int16_t PIN_BUZZER      = PE15;
+    // Огни/фара — разъём LIGHT платы-носителя (docs/FC_BOARD_H743.md, 5.4):
+    // ключ Q2 на 5 В, ~2 А. ШИМ TIM1 — общий с AUX2 (PE9), поэтому 50 Гц.
+    constexpr int16_t PIN_LIGHT       = PE13;  // TIM1_CH3 @fixed
     constexpr int16_t PIN_VBAT_ADC    = PC0;   // ADC1_INP10: батарея через делитель
     constexpr int16_t PIN_CURRENT_ADC = PC1;   // ADC1_INP11: датчик тока
     constexpr int16_t PIN_TELEM_RX    = PD0;   // UART4 (эти же пины — FDCAN1)
@@ -1337,6 +1344,19 @@ namespace Config
     // Пищалка: связь потеряна на земле (DISARM) дольше этого — пищит
     // "где я" (самолёт упал в траву). Feature::BEEPER — пищит сразу.
     constexpr uint32_t LOST_MODEL_BEEP_DELAY_MS = 10000;  // @range(0, 60000)
+
+    // Огни/фара на выходе LIGHT (Config::PIN_LIGHT, control/LightController.h).
+    // OFF — не горят, ON — постоянно, DIM — постоянно вполсилы (LIGHT_DIM_PCT),
+    // STROBE — авиационный строб (двойная вспышка раз в секунду), STATUS —
+    // по состоянию: DISARM — вспышка раз в 2 с, ARM — горит, автопилот — мигает.
+    // Feature::LIGHTS на тумблере — горят, только пока он включён.
+    enum class LightMode : uint8_t { OFF, ON, DIM, STROBE, STATUS };
+    constexpr LightMode LIGHT_MODE = LightMode::STROBE;
+    constexpr uint8_t LIGHT_DIM_PCT = 30;  // @unit(%) @range(1, 100)
+    // «Найди меня»: тройная вспышка после посадки и при потере связи на земле
+    // (через LIGHT_FIND_ME_DELAY_MS), частый строб при потере связи в воздухе.
+    constexpr bool LIGHT_FIND_ME = true;
+    constexpr uint32_t LIGHT_FIND_ME_DELAY_MS = 10000;  // @range(0, 120000)
 
 
     // --------------------------------------------------------

@@ -226,6 +226,7 @@ Wings level, nose +8°, throttle 70 % — from any spiral. Lost your orientation
 | `TURN_COORDINATION` | rudder into the turn, nose up in the bank | always on in the navigation modes |
 | `MOTOR_KILL` | the motor is off in any mode, even the automatic ones | overrides any mode and the throttle |
 | `BEEPER` | the "I'm here" buzzer | without a switch it beeps by itself: on the ground, link lost > 10 s |
+| `LIGHTS` | lights on the LIGHT output, mode — `LIGHT_MODE` | without a switch always on; link loss and “find me” override the switch |
 | `PAYLOAD_DROP` | the AUX1 servo is open while the switch is on | 1000 µs closed, 2000 open |
 | `GEOFENCE` | farther than 500 m from home or higher than 120 m — RTH | `GEOFENCE_ALWAYS_ON` — without a switch |
 | `HOME_RESET` | home = the current point (at the moment the switch is turned on) | only with a good GPS |

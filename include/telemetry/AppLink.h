@@ -27,6 +27,8 @@
 //             закрыли приложение или выдернули кабель — плата замолкает
 //             сама и не тратит на это полётный цикл;
 //   live 0  — замолчать сразу;
+//   light test — «проверить свет»: огни 1 с полностью, 1 с DIM, пауза, строб
+//             (только DISARM, control/LightController.h);
 //   cam snap — снимок камеры (если она есть): строки "@cam {...}" с кадром
 //             JPEG кусками в base64 (telemetry/CameraStream.h).
 //
@@ -94,6 +96,11 @@ public:
         if (strcmp(command, "live 0") == 0)
         {
             live = false;
+            return true;
+        }
+        if (strcmp(command, "light test") == 0)
+        {
+            controller.requestLightTest();
             return true;
         }
         return false;
@@ -222,7 +229,10 @@ public:
                 w.str(AutopilotNames::feature(static_cast<Feature>(f)));
             }
         }
-        w.add("],\"hz\":%u}\n", loopStats ? static_cast<unsigned>(loopStats->hz) : 0u);
+        const LightController& lights = controller.getLights();
+        w.add("],\"light\":%u,\"lightp\":\"%s\"", static_cast<unsigned>(lights.getDuty()),
+              LightController::name(lights.getPattern()));
+        w.add(",\"hz\":%u}\n", loopStats ? static_cast<unsigned>(loopStats->hz) : 0u);
         return w.overflow ? 0 : w.length;
     }
 
