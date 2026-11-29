@@ -227,6 +227,7 @@ Bind::knob   (Channels::VRB, Knob::CRUISE_SPEED),
 | `MOTOR_KILL` | 어떤 모드에서도, 자동 모드에서도 모터를 끔 | 어떤 모드와 스로틀보다도 강함 |
 | `BEEPER` | "나 여기 있어" 부저 | 스위치가 없어도 스스로 울림: 지상에서, 통신 두절이 10초 넘게 이어질 때 |
 | `LIGHTS` | LIGHT 출력의 조명, 모드 — `LIGHT_MODE` | 스위치가 없으면 항상 켜짐; 통신 두절과 “나 찾기”는 스위치보다 우선 |
+| `PYRO` | PYRO 출력의 점화기(예: 낙하산): 스위치를 `PYRO_HOLD_MS` 동안 유지 — `PYRO_PULSE_MS` 펄스 1회 | `PYRO_ARMED_ONLY`이면 ARM 상태에서만; 전원 투입 시나 링크 끊김 중에 올라가 있던 스위치는 먼저 내려야 함; 펄스 후 — 재부팅까지 잠김; 링크 끊김 시 — `PYRO_FAILSAFE_MS` > 0일 때만 |
 | `PAYLOAD_DROP` | 스위치가 켜져 있는 동안 AUX1 서보가 열림 | 1000 µs 닫힘, 2000 열림 |
 | `GEOFENCE` | 홈에서 500 m보다 멀거나 120 m보다 높으면 RTH | `GEOFENCE_ALWAYS_ON` — 스위치 없이 항상 켜짐 |
 | `HOME_RESET` | 홈 = 현재 지점(스위치를 켠 순간의 위치) | GPS가 좋을 때만 |

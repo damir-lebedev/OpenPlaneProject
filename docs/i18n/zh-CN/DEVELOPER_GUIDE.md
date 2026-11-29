@@ -189,6 +189,7 @@ src/stm32/main.cpp  — STM32H743 固件（FreeRTOS 任务、MAVLink）
 | `FlightOutputState.h` | 期望的 PWM：`aileronLeft`、`aileronRight`、`elevator`、`rudder`、`throttle`（任一方向的 0..100%）、`motorReverse`、`escPulsesOff`（电机提示）、`aux1`（载荷）、`aux2`（相机） |
 | `Beeper.h` | 蜂鸣器：由 `BEEPER` 功能触发，或在地面时“模型丢失” |
 | `LightController.h` | 灯光（LIGHT 输出，PWM 0..255）：模式 `LIGHT_MODE`、功能 `LIGHTS`、信号丢失时频闪、“找到我”、检查 `light test` |
+| `PyroController.h` | 点火器（PYRO 输出，开关管）：按住 `PYRO` 开关 `PYRO_HOLD_MS` 后输出 `PYRO_PULSE_MS` 脉冲、失联时（`PYRO_FAILSAFE_MS`）、测试 `pyro test`、解锁 `pyro reset`；事件写入控制台和黑匣子 |
 | `GroundCalibration.h` | 飞机地面校准：开关手势，第 1 步——水平基准（抬尾），第 2 步——停机姿态；通过 `ImuSensor::setGroundCalibration()` 保存 |
 | `SignalPlayer.h` | 给飞手的提示：舵面点头、暂停电调脉冲（电调播放就绪提示音，仅在未解锁时）、蜂鸣器/LED；计数 1/2/3 |
 | `FlightOutputs.h` | 输出表（`outputInfo()`：键、名称、引脚、是否必需、状态字段），以及在它之上循环完成的所有工作：`begin()`、`write()`、`setFailsafe()`、状态、`printPulseSelfTest()` |

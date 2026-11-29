@@ -1094,6 +1094,49 @@ void test_lost_model_beeps_after_link_loss_on_ground()
     TEST_ASSERT_TRUE(plane.controller.isLostModelBeeping());
 }
 
+void test_pyro_switch_hold_fires_once_and_boot_is_safe()
+{
+    static constexpr Binding TABLE[] = { Bind::feature(Channels::SWD, Feature::PYRO) };
+    Plane<1> plane(TABLE);
+    RcChannels rc;
+    rc.set(Channels::SWD, 2000);                            // тумблер поднят уже при включении
+    plane.tick(rc);
+    TEST_ASSERT_FALSE(plane.board.pyro);
+    TEST_ASSERT_GREATER_THAN(0, plane.board.pyroWrites);    // begin()/первый такт пишет LOW
+
+    // Проверка из Studio — на земле: импульс 1 с, не блокирует.
+    plane.controller.requestPyroTest();
+    plane.tick(rc);
+    TEST_ASSERT_TRUE(plane.board.pyro);
+    TEST_ASSERT_TRUE(plane.controller.getPyro().getState() == PyroController::State::TEST);
+    for (int i = 0; i < 600; ++i) plane.tick(rc);
+    TEST_ASSERT_FALSE(plane.board.pyro);
+
+    // ARM с поднятым тумблером — нет; опустить и поднять — импульс.
+    rc.set(Channels::SWD, 1000);
+    plane.arm(rc);
+    rc.set(Channels::ARM, 2000);
+    plane.tick(rc);
+    TEST_ASSERT_TRUE(plane.controller.isArmed());
+    plane.controller.requestPyroTest();                     // в ARM не запускается
+    plane.tick(rc);
+    TEST_ASSERT_FALSE(plane.board.pyro);
+    rc.set(Channels::SWD, 2000);
+    for (int i = 0; i < 400; ++i) plane.tick(rc);           // 0.8 с — ещё держим
+    TEST_ASSERT_FALSE(plane.board.pyro);
+    for (int i = 0; i < 200; ++i) plane.tick(rc);
+    TEST_ASSERT_TRUE(plane.board.pyro);
+    for (int i = 0; i < 1000; ++i) plane.tick(rc);
+    TEST_ASSERT_FALSE(plane.board.pyro);
+    TEST_ASSERT_TRUE(plane.controller.getPyro().getState() == PyroController::State::SPENT);
+    TEST_ASSERT_EQUAL_UINT16(2, plane.controller.getPyro().getFireCount());   // проверка + боевой
+
+    // Потеря связи с поднятым тумблером — ничего (PYRO_FAILSAFE_MS = 0).
+    for (int i = 0; i < 1000; ++i) plane.tickWithoutFrame();
+    TEST_ASSERT_FALSE(plane.board.pyro);
+    TEST_ASSERT_EQUAL_UINT16(2, plane.controller.getPyro().getFireCount());   // проверка + боевой
+}
+
 void test_light_switch_failsafe_strobe_and_studio_test()
 {
     static constexpr Binding TABLE[] = { Bind::feature(Channels::SWD, Feature::LIGHTS) };
@@ -1195,5 +1238,6 @@ int main()
     RUN_TEST(test_lost_model_beeps_after_link_loss_on_ground);
     RUN_TEST(test_failsafe_rth_keeps_motor_and_payload_closed);
     RUN_TEST(test_light_switch_failsafe_strobe_and_studio_test);
+    RUN_TEST(test_pyro_switch_hold_fires_once_and_boot_is_safe);
     return UNITY_END();
 }

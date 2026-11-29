@@ -227,6 +227,7 @@ Bind::knob   (Channels::VRB, Knob::CRUISE_SPEED),
 | `MOTOR_KILL` | どのモードでもモーターを止める（自動モードでも） | どのモードやスロットルよりも優先 |
 | `BEEPER` | 「ここにいます」ブザー | スイッチがなくても自動で鳴る：地上で、通信途絶が 10 秒を超えたとき |
 | `LIGHTS` | LIGHT 出力のライト、モードは `LIGHT_MODE` | スイッチがなければ常時点灯；通信途絶と「ここだよ」はスイッチより優先 |
+| `PYRO` | PYRO 出力の点火器（例：パラシュート）：スイッチを `PYRO_HOLD_MS` 保持 — `PYRO_PULSE_MS` のパルス 1 回 | `PYRO_ARMED_ONLY` では ARM 中のみ。電源投入時やリンク喪失中に上がっていたスイッチは先に下げる。パルス後は再起動までロック。リンク喪失時は `PYRO_FAILSAFE_MS` > 0 の場合のみ |
 | `PAYLOAD_DROP` | スイッチがオンの間、AUX1 のサーボが開く | 1000 µs で閉、2000 で開 |
 | `GEOFENCE` | ホームから 500 m より遠く、または高度 120 m より上で RTH | `GEOFENCE_ALWAYS_ON`：スイッチなしで常時有効 |
 | `HOME_RESET` | ホーム = 現在地（スイッチをオンにした瞬間の位置） | GPS が良好なときのみ |

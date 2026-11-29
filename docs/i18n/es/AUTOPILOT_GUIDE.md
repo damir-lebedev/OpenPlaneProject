@@ -227,6 +227,7 @@ Alas niveladas, morro a +8°, gas al 70 %: desde cualquier espiral. ¿Has perdid
 | `MOTOR_KILL` | motor apagado en cualquier modo, incluso en los automáticos | más fuerte que cualquier modo y que el acelerador |
 | `BEEPER` | zumbador «estoy aquí» | sin interruptor suena solo: en el suelo, con la señal perdida > 10 s |
 | `LIGHTS` | luces/faro en la salida LIGHT, modo — `LIGHT_MODE` | sin interruptor siempre encendidas; pérdida de señal y «encuéntrame» — por encima del interruptor |
+| `PYRO` | detonador en la salida PYRO (p. ej., paracaídas): mantener el interruptor `PYRO_HOLD_MS` — un pulso de `PYRO_PULSE_MS` | con `PYRO_ARMED_ONLY` — solo armado; un interruptor que estaba arriba al encender o durante la pérdida de enlace debe bajarse primero; tras el pulso — bloqueado hasta reiniciar; por pérdida de enlace — solo si `PYRO_FAILSAFE_MS` > 0 |
 | `PAYLOAD_DROP` | servo AUX1 abierto mientras el interruptor esté activado | 1000 µs cerrado, 2000 abierto |
 | `GEOFENCE` | a más de 500 m del punto de origen o a más de 120 m de altura: RTH | `GEOFENCE_ALWAYS_ON`: sin interruptor |
 | `HOME_RESET` | punto de origen = punto actual (en el momento de activar el interruptor) | solo con buen GPS |

@@ -67,6 +67,12 @@ public:
         pinMode(pinOf(Config::PIN_BUZZER), OUTPUT);
         digitalWrite(pinOf(Config::PIN_BUZZER), LOW);
         lightOut.begin();
+        if (Config::PIN_PYRO >= 0)
+        {
+            digitalWrite(pinOf(Config::PIN_PYRO), LOW);   // запал: ключ закрыт с первого такта
+            pinMode(pinOf(Config::PIN_PYRO), OUTPUT);
+            digitalWrite(pinOf(Config::PIN_PYRO), LOW);
+        }
     }
 
     II2CBus& i2c() override { return i2cBus; }
@@ -95,6 +101,11 @@ public:
     }
 
     void setLight(uint8_t duty) override { lightOut.write(duty); }
+
+    void setPyro(bool on) override
+    {
+        if (Config::PIN_PYRO >= 0) digitalWrite(pinOf(Config::PIN_PYRO), on ? HIGH : LOW);
+    }
 
 
 private:

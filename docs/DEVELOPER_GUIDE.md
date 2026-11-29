@@ -229,6 +229,7 @@ src/stm32/main.cpp  — прошивка STM32H743 (задачи FreeRTOS, MAVLi
 | `FlightOutputState.h` | Желаемые PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100% в любом направлении), `motorReverse`, `escPulsesOff` (сигнал мотором), `aux1` (груз), `aux2` (камера) |
 | `Beeper.h` | Пищалка: по функции `BEEPER` или «модель потеряна» на земле |
 | `LightController.h` | Огни (выход LIGHT, ШИМ 0..255): режим `LIGHT_MODE`, функция `LIGHTS`, строб при потере связи, «найди меня», проверка `light test` |
+| `PyroController.h` | Запал (выход PYRO, ключ): импульс `PYRO_PULSE_MS` по тумблеру `PYRO` с удержанием `PYRO_HOLD_MS`, по потере связи (`PYRO_FAILSAFE_MS`), проверка `pyro test`, снятие блокировки `pyro reset`; событие — в консоль и чёрный ящик |
 | `GroundCalibration.h` | Калибровка самолёта на земле: жест тумблером, шаг 1 — горизонт (хвост поднят), шаг 2 — стояночный угол; сохраняет через `ImuSensor::setGroundCalibration()` |
 | `SignalPlayer.h` | Сигналы пилоту: кивок рулей, пауза импульсов ESC (регулятор играет мелодию готовности, только без ARM), пищалка/светодиод; счёт 1/2/3 |
 | `FlightOutputs.h` | Таблица выходов (`outputInfo()`: ключ, имя, пин, обязательность, поле состояния) и всё поверх неё циклом: `begin()`, `write()`, `setFailsafe()`, статус, `printPulseSelfTest()` |

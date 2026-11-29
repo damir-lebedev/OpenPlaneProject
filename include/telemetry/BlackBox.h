@@ -186,6 +186,8 @@ private:
         uint8_t soaring = 0;
         uint8_t takeoff = 0;
         uint8_t calibration = 0;
+        uint16_t pyroFires = 0;
+        uint8_t pyroState = 0;
     } seen;
 
 
@@ -391,6 +393,20 @@ private:
                 }
             }
             seen.features = features;
+        }
+
+        const PyroController& pyro = controller.getPyro();
+        if (pyro.getFireCount() != seen.pyroFires)
+        {
+            event("PYRO: импульс %lu мс (%s)", static_cast<unsigned long>(pyro.getSettings().pulseMs),
+                  PyroController::name(pyro.getLastCause()));
+            seen.pyroFires = pyro.getFireCount();
+        }
+        const uint8_t pyroState = static_cast<uint8_t>(pyro.getState());
+        if (pyroState != seen.pyroState)
+        {
+            if (pyro.getState() == PyroController::State::SPENT) event("PYRO: заблокирован до сброса");
+            seen.pyroState = pyroState;
         }
 
         const uint8_t launch = static_cast<uint8_t>(autopilot.getLaunchState());

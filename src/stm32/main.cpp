@@ -74,6 +74,13 @@ Stm32Board board;
 
 #if defined(ARDUINO_ARCH_STM32)
 void stm32RebootToBootloader();   // src/stm32/bootloader.cpp
+
+// 'D' — DFU: сперва закрыть ключ запала (PYRO), потом в загрузчик.
+static void rebootToDfu()
+{
+    board.setPyro(false);
+    stm32RebootToBootloader();
+}
 #endif
 
 
@@ -454,7 +461,7 @@ void setup()
     pilotSwitches.printBindings();
     debugLogger.begin();
 #if defined(ARDUINO_ARCH_STM32)
-    debugConsole.setBootloaderHook(stm32RebootToBootloader);   // 'D' — перепрошивка без BOOT0
+    debugConsole.setBootloaderHook(rebootToDfu);   // 'D' — перепрошивка без BOOT0
 #endif
     debugConsole.setAppLink(&appLink);
     appLink.setCamera(&cameraStream);

@@ -211,6 +211,17 @@ public:
 
     uint8_t getLight() const { return light; }
 
+    // Запал: тоже только перемена (и первая запись — LOW при старте).
+    void setPyro(bool on)
+    {
+        if (on == pyro && pyroWritten) return;
+        pyro = on;
+        pyroWritten = true;
+        board.setPyro(on);
+    }
+
+    bool getPyro() const { return pyro; }
+
 
 private:
 
@@ -220,4 +231,6 @@ private:
     bool buzzer = false;
     uint8_t light = 0;
     bool lightWritten = false;
+    bool pyro = false;
+    bool pyroWritten = false;
 };

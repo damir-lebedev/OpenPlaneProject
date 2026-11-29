@@ -111,6 +111,10 @@ public:
     // Огни (Config::PIN_LIGHT, ШИМ): 0 — выкл, 255 — полная яркость.
     virtual void setLight(uint8_t duty) { (void)duty; }
 
+    // Запал (Config::PIN_PYRO, ключ): true — ключ открыт. Только из
+    // PyroController — импульс заданной длины.
+    virtual void setPyro(bool on) { (void)on; }
+
 
 private:
 

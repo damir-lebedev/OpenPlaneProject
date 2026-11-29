@@ -227,6 +227,7 @@ Ailes à plat, nez à +8°, gaz à 70 % — depuis n’importe quelle spirale. 
 | `MOTOR_KILL` | moteur coupé dans n’importe quel mode, même automatique | plus fort que n’importe quel mode et que les gaz |
 | `BEEPER` | buzzer « je suis là » | sans interrupteur, il sonne tout seul : au sol, liaison perdue > 10 s |
 | `LIGHTS` | feux/phare sur la sortie LIGHT, mode — `LIGHT_MODE` | sans interrupteur toujours allumés ; perte de liaison et « trouve-moi » — prioritaires sur l'interrupteur |
+| `PYRO` | allumeur sur la sortie PYRO (p. ex. parachute) : maintenir l'interrupteur `PYRO_HOLD_MS` — une impulsion de `PYRO_PULSE_MS` | avec `PYRO_ARMED_ONLY` — seulement armé ; un interrupteur levé à la mise sous tension ou pendant une perte de liaison doit d'abord être baissé ; après l'impulsion — verrouillé jusqu'au redémarrage ; sur perte de liaison — seulement si `PYRO_FAILSAFE_MS` > 0 |
 | `PAYLOAD_DROP` | servo AUX1 ouvert tant que l’interrupteur est actif | 1000 µs fermé, 2000 ouvert |
 | `GEOFENCE` | au-delà de 500 m du point de départ ou au-dessus de 120 m — RTH | `GEOFENCE_ALWAYS_ON` — sans interrupteur |
 | `HOME_RESET` | point de départ = point actuel (au moment où l’on active l’interrupteur) | seulement avec un bon GPS |

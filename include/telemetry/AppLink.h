@@ -29,6 +29,9 @@
 //   live 0  — замолчать сразу;
 //   light test — «проверить свет»: огни 1 с полностью, 1 с DIM, пауза, строб
 //             (только DISARM, control/LightController.h);
+//   pyro test — «проверить запал»: импульс PYRO_PULSE_MS (только DISARM,
+//             лампа 12 В вместо запала, control/PyroController.h);
+//   pyro reset — снять блокировку после боевого импульса (только DISARM);
 //   cam snap — снимок камеры (если она есть): строки "@cam {...}" с кадром
 //             JPEG кусками в base64 (telemetry/CameraStream.h).
 //
@@ -101,6 +104,16 @@ public:
         if (strcmp(command, "light test") == 0)
         {
             controller.requestLightTest();
+            return true;
+        }
+        if (strcmp(command, "pyro test") == 0)
+        {
+            controller.requestPyroTest();
+            return true;
+        }
+        if (strcmp(command, "pyro reset") == 0)
+        {
+            controller.requestPyroReset();
             return true;
         }
         return false;
@@ -232,6 +245,12 @@ public:
         const LightController& lights = controller.getLights();
         w.add("],\"light\":%u,\"lightp\":\"%s\"", static_cast<unsigned>(lights.getDuty()),
               LightController::name(lights.getPattern()));
+        if (Config::PIN_PYRO >= 0)
+        {
+            const PyroController& pyro = controller.getPyro();
+            w.add(",\"pyro\":\"%s\",\"pyroh\":%lu", PyroController::name(pyro.getState()),
+                  static_cast<unsigned long>(pyro.holdLeftMs(millis())));
+        }
         w.add(",\"hz\":%u}\n", loopStats ? static_cast<unsigned>(loopStats->hz) : 0u);
         return w.overflow ? 0 : w.length;
     }

@@ -189,6 +189,7 @@ src/stm32/main.cpp  — STM32H743 फ़र्मवेयर (FreeRTOS टा�
 | `FlightOutputState.h` | वांछित PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (किसी भी दिशा में 0..100%), `motorReverse`, `escPulsesOff` (मोटर का संकेत), `aux1` (पेलोड), `aux2` (कैमरा) |
 | `Beeper.h` | बजर: फ़ंक्शन `BEEPER` से या ज़मीन पर “मॉडल खो गया” |
 | `LightController.h` | लाइटें (LIGHT आउटपुट, PWM 0..255): मोड `LIGHT_MODE`, फ़ंक्शन `LIGHTS`, संपर्क टूटने पर स्ट्रोब, “मुझे ढूँढो”, जाँच `light test` |
+| `PyroController.h` | इग्नाइटर (PYRO आउटपुट, ट्रांजिस्टर स्विच): `PYRO` स्विच को `PYRO_HOLD_MS` पकड़ने पर `PYRO_PULSE_MS` पल्स, लिंक टूटने पर (`PYRO_FAILSAFE_MS`), जाँच `pyro test`, लॉक हटाना `pyro reset`; घटना कंसोल और ब्लैक बॉक्स में |
 | `GroundCalibration.h` | विमान का ग्राउंड कैलिब्रेशन: स्विच का इशारा, चरण 1 — क्षितिज (पूँछ ऊपर), चरण 2 — पार्किंग कोण; `ImuSensor::setGroundCalibration()` से सहेजता है |
 | `SignalPlayer.h` | पायलट के लिए संकेत: सरफ़ेस का हिलना, ESC की पल्स का ठहराव (वह तैयार होने की धुन बजाता है, केवल ARM के बिना), बजर/LED; गिनती 1/2/3 |
 | `FlightOutputs.h` | आउटपुट की तालिका (`outputInfo()`: कुंजी, नाम, पिन, अनिवार्यता, स्थिति का फ़ील्ड) और उसके ऊपर लूप में सब कुछ: `begin()`, `write()`, `setFailsafe()`, स्थिति, `printPulseSelfTest()` |

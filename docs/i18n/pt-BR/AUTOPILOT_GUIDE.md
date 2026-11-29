@@ -227,6 +227,7 @@ Asas niveladas, nariz a +8°, acelerador a 70 %: sai de qualquer espiral. Perdeu
 | `MOTOR_KILL` | motor desligado em qualquer modo, até nos automáticos | mais forte que qualquer modo e que o acelerador |
 | `BEEPER` | buzzer "estou aqui" | sem chave, apita sozinho: no solo, com o link perdido > 10 s |
 | `LIGHTS` | luzes/farol na saída LIGHT, modo — `LIGHT_MODE` | sem chave sempre acesas; perda de link e “me encontre” — acima da chave |
+| `PYRO` | ignitor na saída PYRO (ex.: paraquedas): segurar a chave por `PYRO_HOLD_MS` — um pulso de `PYRO_PULSE_MS` | com `PYRO_ARMED_ONLY` — só armado; uma chave que estava para cima ao ligar ou durante a perda de link deve ser baixada primeiro; após o pulso — bloqueado até reiniciar; na perda de link — só se `PYRO_FAILSAFE_MS` > 0 |
 | `PAYLOAD_DROP` | servo AUX1 aberto enquanto a chave estiver ligada | 1000 µs fechado, 2000 aberto |
 | `GEOFENCE` | a mais de 500 m do ponto de origem ou acima de 120 m: RTH | `GEOFENCE_ALWAYS_ON`: sem chave |
 | `HOME_RESET` | ponto de origem = ponto atual (no momento em que a chave é ligada) | só com GPS bom |

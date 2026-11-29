@@ -227,6 +227,7 @@ Flügel waagerecht, Nase +8°, Gas 70 % – aus jeder Spirale. Orientierung verl
 | `MOTOR_KILL` | Motor in jedem Modus aus, auch in den automatischen | stärker als jeder Modus und das Gas |
 | `BEEPER` | Summer „Ich bin hier“ | ohne Schalter piept er von selbst: am Boden, Verbindung verloren > 10 s |
 | `LIGHTS` | Lichter/Scheinwerfer am Ausgang LIGHT, Modus — `LIGHT_MODE` | ohne Schalter immer an; Verbindungsverlust und „Finde mich“ — über dem Schalter |
+| `PYRO` | Zünder am PYRO-Ausgang (z. B. Fallschirm): Schalter `PYRO_HOLD_MS` lang halten — ein Impuls `PYRO_PULSE_MS` | mit `PYRO_ARMED_ONLY` — nur im ARM; ein Schalter, der beim Einschalten oder bei Verbindungsverlust oben war, muss erst nach unten; nach dem Impuls — gesperrt bis zum Neustart; bei Verbindungsverlust — nur wenn `PYRO_FAILSAFE_MS` > 0 |
 | `PAYLOAD_DROP` | Servo AUX1 offen, solange der Schalter eingeschaltet ist | 1000 µs geschlossen, 2000 offen |
 | `GEOFENCE` | weiter als 500 m vom Startpunkt oder höher als 120 m – RTH | `GEOFENCE_ALWAYS_ON` – ohne Schalter |
 | `HOME_RESET` | Startpunkt = aktueller Punkt (im Moment des Einschaltens des Schalters) | nur bei gutem GPS |

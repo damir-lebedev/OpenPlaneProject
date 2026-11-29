@@ -109,6 +109,7 @@ namespace Config
     constexpr int8_t PIN_AUX3        = 47;  // любой цифровой, питание 5V логики (не сервы)
     constexpr int8_t PIN_BUZZER      = 38;  // пищалка через транзистор
     constexpr int8_t PIN_LIGHT       = 21;  // ключ Si2302: огни / фара / электромагнит
+    constexpr int8_t PIN_PYRO = -1;   // выход запала (control/PyroController.h) — не разведён
     constexpr int8_t PIN_VBAT_ADC    = 8;   // АЦП1: батарея через делитель 56k/10k
     constexpr int8_t PIN_CURRENT_ADC = 3;   // АЦП1: датчик тока через делитель 10k/15k
     constexpr int8_t PIN_TELEM_TX    = 9;   // радиомодем / iBUS-SENS
@@ -165,6 +166,7 @@ namespace Config
     constexpr int8_t PIN_AUX2   = 15;
     constexpr int8_t PIN_BUZZER = 2;
     constexpr int8_t PIN_LIGHT = -1;   // выход огней (control/LightController.h) — не разведён
+    constexpr int8_t PIN_PYRO = -1;   // выход запала (control/PyroController.h) — не разведён
 
     // IMU — модуль на проводах: его оси задаёт IMU_ROTATION_CW_DEG,
     // калибровка установки ('o') — по желанию.
@@ -233,6 +235,7 @@ namespace Config
     constexpr int8_t PIN_AUX2   = -1;
     constexpr int8_t PIN_BUZZER = -1;
     constexpr int8_t PIN_LIGHT = -1;   // выход огней (control/LightController.h) — не разведён
+    constexpr int8_t PIN_PYRO = -1;   // выход запала (control/PyroController.h) — не разведён
 
     // IMU — модуль на проводах: его оси задаёт IMU_ROTATION_CW_DEG,
     // калибровка установки ('o') — по желанию.
@@ -294,6 +297,7 @@ namespace Config
     // Пищалка, батарея и датчик тока — площадки платы.
     constexpr int16_t PIN_BUZZER      = PA15;  // площадки BZ+/BZ−, активная пищалка @fixed
     constexpr int16_t PIN_LIGHT = -1;  // выход огней (control/LightController.h) — не разведён @fixed
+    constexpr int16_t PIN_PYRO = -1;  // выход запала (control/PyroController.h) — не разведён @fixed
     constexpr int16_t PIN_VBAT_ADC    = PC0;   // делитель батареи на плате @fixed
     constexpr int16_t PIN_CURRENT_ADC = PC1;   // вход датчика тока, площадка Curr @fixed
 
@@ -365,6 +369,7 @@ namespace Config
 
     constexpr int16_t PIN_BUZZER      = OPB_BEEPER;    // @fixed
     constexpr int16_t PIN_LIGHT = -1;  // выход огней (control/LightController.h) — не разведён @fixed
+    constexpr int16_t PIN_PYRO = -1;  // выход запала (control/PyroController.h) — не разведён @fixed
     constexpr int16_t PIN_VBAT_ADC    = OPB_ADC_VBAT;  // @fixed
     constexpr int16_t PIN_CURRENT_ADC = OPB_ADC_CURR;  // @fixed
 
@@ -454,6 +459,9 @@ namespace Config
     // Огни/фара — разъём LIGHT платы-носителя (docs/FC_BOARD_H743.md, 5.4):
     // ключ Q2 на 5 В, ~2 А. ШИМ TIM1 — общий с AUX2 (PE9), поэтому 50 Гц.
     constexpr int16_t PIN_LIGHT       = PE13;  // TIM1_CH3 @fixed
+    // Запал — разъём PYRO платы-носителя (5.4): ключ Q3, питание запала от
+    // батареи через перемычку ARM (control/PyroController.h).
+    constexpr int16_t PIN_PYRO        = PB1;   // @fixed
     constexpr int16_t PIN_VBAT_ADC    = PC0;   // ADC1_INP10: батарея через делитель
     constexpr int16_t PIN_CURRENT_ADC = PC1;   // ADC1_INP11: датчик тока
     constexpr int16_t PIN_TELEM_RX    = PD0;   // UART4 (эти же пины — FDCAN1)
@@ -1357,6 +1365,17 @@ namespace Config
     // (через LIGHT_FIND_ME_DELAY_MS), частый строб при потере связи в воздухе.
     constexpr bool LIGHT_FIND_ME = true;
     constexpr uint32_t LIGHT_FIND_ME_DELAY_MS = 10000;  // @range(0, 120000)
+
+    // Запал на выходе PYRO (Config::PIN_PYRO, control/PyroController.h), напр.
+    // выброс парашюта. Один импульс PYRO_PULSE_MS, потом выход заблокирован до
+    // перезагрузки. Тумблер Feature::PYRO держать PYRO_HOLD_MS подряд (дребезг
+    // и мусор в канале не срабатывают); после включения платы и возврата связи
+    // тумблер сначала опустить. PYRO_ARMED_ONLY — с тумблера только в ARM.
+    // PYRO_FAILSAFE_MS — сработать при потере связи в ARM дольше этого; 0 — никогда.
+    constexpr uint32_t PYRO_PULSE_MS = 1000;  // @unit(мс) @range(50, 5000)
+    constexpr uint32_t PYRO_HOLD_MS = 1000;  // @unit(мс) @range(300, 5000)
+    constexpr bool PYRO_ARMED_ONLY = true;
+    constexpr uint32_t PYRO_FAILSAFE_MS = 0;  // @unit(мс) @range(0, 60000)
 
 
     // --------------------------------------------------------

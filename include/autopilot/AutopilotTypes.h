@@ -67,6 +67,7 @@ enum class Feature : uint8_t
     CAMERA_STAB,        // камера (серво AUX2) держит угол к горизонту  @needs(aux2, imu)
     MOTOR_REVERSE,      // мотор назад (двунаправленный ESC); переключается только в DISARM  @needs(esc3d)
     LIGHTS,             // огни/фара включены (режим — LIGHT_MODE)  @needs(light)
+    PYRO,               // запал (парашют): держать PYRO_HOLD_MS — один импульс  @needs(pyro)
     COUNT
 };
 
@@ -137,6 +138,7 @@ namespace AutopilotNames
             case Feature::MOTOR_KILL:        return "MOTOR_KILL";
             case Feature::BEEPER:            return "BEEPER";
             case Feature::LIGHTS:            return "LIGHTS";
+            case Feature::PYRO:              return "PYRO";
             case Feature::PAYLOAD_DROP:      return "PAYLOAD_DROP";
             case Feature::GEOFENCE:          return "GEOFENCE";
             case Feature::HOME_RESET:        return "HOME_RESET";

@@ -17,6 +17,7 @@
 #include "control/MotorReverse.h"
 #include "control/SignalPlayer.h"
 #include "control/LightController.h"
+#include "control/PyroController.h"
 #include "control/ThrottleManager.h"
 #include "control/ThrottleRamp.h"
 #include "rc/RcReceiver.h"
@@ -95,6 +96,7 @@ public:
     void begin()
     {
         outputs.setFailsafe();
+        outputs.setPyro(false);
         receiver.begin();
     }
 
@@ -128,6 +130,7 @@ public:
         outputs.setBuzzer(beeper.update(in.has(Feature::BEEPER), arming.isArmed(), receiverFailsafe, nowMs) ||
                           signals.light(nowMs));
         updateLights(in, receiverFailsafe, nowMs);
+        updatePyro(in, receiverFailsafe, nowMs);
 
         if (receiverFailsafe)
         {
@@ -229,6 +232,13 @@ public:
     // полёта сам запустит проверку. В ARM проверка не запускается.
     void requestLightTest() { lightTestRequested = true; }
 
+    const PyroController& getPyro() const { return pyro; }
+
+    // «Проверить запал» и снятие блокировки из Studio (AppLink): флаги,
+    // выполняет такт полёта; в ARM не выполняются.
+    void requestPyroTest() { pyroTestRequested = true; }
+    void requestPyroReset() { pyroResetRequested = true; }
+
 
 private:
 
@@ -247,6 +257,9 @@ private:
     SignalPlayer signals;
     LightController lights;
     volatile bool lightTestRequested = false;
+    PyroController pyro;
+    volatile bool pyroTestRequested = false;
+    volatile bool pyroResetRequested = false;
     ThrottleRamp throttleRamp;
     GyroStickCalibration gyroStick;
     bool armSwitchWasOn = false;
@@ -342,6 +355,39 @@ private:
         li.switchBound = switches && switches->isBound(Feature::LIGHTS);
         li.switchOn = in.has(Feature::LIGHTS);
         outputs.setLight(lights.update(li, nowMs));
+    }
+
+    // Запал: импульс по тумблеру с удержанием, по failsafe (если выбран),
+    // проверка из Studio. Событие — в консоль (и в чёрный ящик, BlackBox).
+    void updatePyro(const PilotInputs& in, bool receiverFailsafe, uint32_t nowMs)
+    {
+        const bool armed = arming.isArmed();
+        if (pyroResetRequested)
+        {
+            pyroResetRequested = false;
+            if (pyro.reset(armed)) Serial.println("PYRO: блокировка снята");
+        }
+        if (pyroTestRequested)
+        {
+            pyroTestRequested = false;
+            if (!pyro.startTest(armed, nowMs)) Serial.println("PYRO: проверка только в DISARM и не после импульса");
+        }
+
+        PyroController::Inputs pi;
+        pi.armed = armed;
+        pi.linkLost = receiverFailsafe;
+        pi.switchBound = switches && switches->isBound(Feature::PYRO);
+        pi.switchOn = in.has(Feature::PYRO);
+        const uint16_t firesBefore = pyro.getFireCount();
+        const bool on = pyro.update(pi, nowMs);
+        outputs.setPyro(on);
+        if (pyro.getFireCount() != firesBefore)
+        {
+            Serial.print("PYRO: импульс ");
+            Serial.print(pyro.getSettings().pulseMs);
+            Serial.print(" мс — ");
+            Serial.println(PyroController::name(pyro.getLastCause()));
+        }
     }
 
     // Калибровка: жест тумблером (только связь есть и без ARM), шаги,

@@ -189,6 +189,7 @@ Las reglas que mantienen limpia la arquitectura:
 | `FlightOutputState.h` | Los PWM deseados: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100 % en cualquier sentido), `motorReverse`, `escPulsesOff` (señal del motor), `aux1` (carga), `aux2` (cámara) |
 | `Beeper.h` | El zumbador: por la función `BEEPER` o «modelo perdido» en tierra |
 | `LightController.h` | Luces (salida LIGHT, PWM 0..255): modo `LIGHT_MODE`, función `LIGHTS`, estroboscopio al perder la señal, «encuéntrame», prueba `light test` |
+| `PyroController.h` | Detonador (salida PYRO, transistor): pulso `PYRO_PULSE_MS` desde el interruptor `PYRO` mantenido `PYRO_HOLD_MS`, por pérdida de enlace (`PYRO_FAILSAFE_MS`), prueba `pyro test`, desbloqueo con `pyro reset`; el evento va a la consola y a la caja negra |
 | `GroundCalibration.h` | Calibración en tierra del avión: gesto del interruptor; paso 1, el horizonte (cola arriba); paso 2, la actitud en tierra; se guarda con `ImuSensor::setGroundCalibration()` |
 | `SignalPlayer.h` | Señales al piloto: cabezada de los timones, pausa de pulsos del variador (toca su melodía de listo, solo sin ARM), zumbador/LED; cuenta 1/2/3 |
 | `FlightOutputs.h` | La tabla de salidas (`outputInfo()`: clave, nombre, pin, si es obligatoria, campo de estado) y todo lo que va encima en un bucle: `begin()`, `write()`, `setFailsafe()`, estado, `printPulseSelfTest()` |

@@ -39,6 +39,7 @@ namespace Controls
         // Bind::feature(Channels::SWB, Feature::AUTO_TRIM),   // автотриммер
         // Bind::feature(Channels::SWD, Feature::BEEPER),      // найти самолёт в траве
         // Bind::feature(Channels::SWD, Feature::LIGHTS),      // огни/фара (режим — LIGHT_MODE в Config.h)
+        // Bind::feature(Channels::SWD, Feature::PYRO),        // запал: держать PYRO_HOLD_MS (Config.h)
         // Bind::knob   (Channels::VRB, Knob::CAMERA_TILT),    // наклон камеры
         // Bind::knob   (Channels::VRB, Knob::FLAPS),          // закрылки плавно
         // Bind::knob   (Channels::VRB, Knob::THROTTLE_LIMIT), // предел газа: 10..100 % на весь ход стика

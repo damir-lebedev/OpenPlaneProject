@@ -372,6 +372,14 @@ public:
         buzzer = on;
     }
 
+    bool pyro = false;
+    unsigned pyroWrites = 0;
+    void setPyro(bool on) override
+    {
+        pyroWrites++;
+        pyro = on;
+    }
+
     uint8_t light = 0;
     unsigned lightWrites = 0;
     void setLight(uint8_t duty) override

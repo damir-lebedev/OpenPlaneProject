@@ -227,6 +227,7 @@ Bind::knob   (Channels::VRB, Knob::CRUISE_SPEED),
 | `MOTOR_KILL` | 任何模式下都关闭电机，自动模式也一样 | 优先于任何模式和油门 |
 | `BEEPER` | “我在这里”蜂鸣器 | 不接开关也会自己鸣叫：在地面上，信号丢失超过 10 s |
 | `LIGHTS` | LIGHT 输出上的灯光，模式 — `LIGHT_MODE` | 不接开关时常亮；信号丢失和“找到我”优先于开关 |
+| `PYRO` | PYRO 输出上的点火器（如降落伞）：按住开关 `PYRO_HOLD_MS` — 一次 `PYRO_PULSE_MS` 脉冲 | 启用 `PYRO_ARMED_ONLY` 时仅在 ARM 状态；上电时或失联期间已拨上的开关需先拨下；脉冲后锁定直到重启；失联时仅当 `PYRO_FAILSAFE_MS` > 0 才触发 |
 | `PAYLOAD_DROP` | 开关接通期间 AUX1 舵机打开 | 1000 µs 关闭，2000 打开 |
 | `GEOFENCE` | 距返航点超过 500 m 或高度超过 120 m——RTH | `GEOFENCE_ALWAYS_ON`——不需要开关 |
 | `HOME_RESET` | 返航点 = 当前位置（开关接通的那一刻） | 仅在 GPS 良好时 |

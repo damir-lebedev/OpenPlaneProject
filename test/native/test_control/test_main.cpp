@@ -17,6 +17,7 @@
 #include "control/FlightOutputState.h"
 #include "control/FlightOutputs.h"
 #include "control/LightController.h"
+#include "control/PyroController.h"
 #include "control/MotorReverse.h"
 #include "control/ThrottleManager.h"
 #include "rc/RcChannelState.h"
@@ -746,6 +747,192 @@ void test_flight_outputs_write_light_only_on_change()
     TEST_ASSERT_EQUAL_UINT8(200, outputs.getLight());
 }
 
+// ------------------------------------------------------------
+// Запал (control/PyroController.h)
+// ------------------------------------------------------------
+
+namespace
+{
+    PyroController::Settings pyroSettings()
+    {
+        PyroController::Settings s;
+        s.pulseMs = 1000;
+        s.holdMs = 1000;
+        s.armedOnly = true;
+        s.failsafeMs = 0;
+        return s;
+    }
+
+    // Гоняет контроллер с шагом 2 мс, возвращает, сколько мс ключ был открыт.
+    uint32_t pyroOnMs(PyroController& p, const PyroController::Inputs& in, uint32_t& t, uint32_t durationMs)
+    {
+        uint32_t on = 0;
+        for (const uint32_t end = t + durationMs; t < end; t += 2)
+        {
+            if (p.update(in, t)) on += 2;
+        }
+        return on;
+    }
+
+    PyroController::Inputs pyroArmed(bool switchOn)
+    {
+        PyroController::Inputs in;
+        in.armed = true;
+        in.switchBound = true;
+        in.switchOn = switchOn;
+        return in;
+    }
+}
+
+void test_pyro_switch_on_at_boot_never_fires()
+{
+    PyroController p(pyroSettings());
+    uint32_t t = 0;
+    // Включили плату с поднятым тумблером, потом ARM — держим 10 с.
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, pyroArmed(true), t, 10000));
+    TEST_ASSERT_TRUE(p.getState() == PyroController::State::SAFE);
+    // Не привязан к тумблеру — тоже никогда.
+    PyroController unbound(pyroSettings());
+    PyroController::Inputs in = pyroArmed(true);
+    in.switchBound = false;
+    t = 0;
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(unbound, in, t, 10000));
+    TEST_ASSERT_EQUAL_UINT16(0, unbound.getFireCount());
+}
+
+void test_pyro_hold_gives_one_pulse_of_exact_length_then_locks()
+{
+    PyroController p(pyroSettings());
+    uint32_t t = 0;
+    pyroOnMs(p, pyroArmed(false), t, 100);
+    TEST_ASSERT_TRUE(p.getState() == PyroController::State::READY);
+    // Держим 0.9 с — нет, ещё 0.1 с — импульс ровно 1000 мс, один раз.
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, pyroArmed(true), t, 998));
+    TEST_ASSERT_TRUE(p.getState() == PyroController::State::HOLD);
+    TEST_ASSERT_TRUE(p.holdLeftMs(t) > 0);
+    TEST_ASSERT_EQUAL_UINT32(1000, pyroOnMs(p, pyroArmed(true), t, 5000));
+    TEST_ASSERT_EQUAL_UINT16(1, p.getFireCount());
+    TEST_ASSERT_TRUE(p.getLastCause() == PyroController::Cause::SWITCH);
+    TEST_ASSERT_TRUE(p.getState() == PyroController::State::SPENT);
+    // Опустили и подняли снова — заблокирован до сброса.
+    pyroOnMs(p, pyroArmed(false), t, 100);
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, pyroArmed(true), t, 5000));
+    // Сброс — только в DISARM.
+    TEST_ASSERT_FALSE(p.reset(true));
+    TEST_ASSERT_TRUE(p.reset(false));
+    TEST_ASSERT_TRUE(p.getState() == PyroController::State::SAFE);
+}
+
+void test_pyro_glitches_and_garbage_in_channel_do_not_fire()
+{
+    PyroController p(pyroSettings());
+    uint32_t t = 0;
+    pyroOnMs(p, pyroArmed(false), t, 100);
+    // Мусор: тумблер «включён» кусками по 0.8 с с провалами в один кадр.
+    for (int i = 0; i < 20; ++i)
+    {
+        TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, pyroArmed(true), t, 800));
+        TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, pyroArmed(false), t, 2));
+    }
+    // Дребезг через кадр — 10 с.
+    for (int i = 0; i < 2500; ++i)
+    {
+        TEST_ASSERT_FALSE(p.update(pyroArmed(i % 2 == 0), t));
+        t += 4;
+    }
+    TEST_ASSERT_EQUAL_UINT16(0, p.getFireCount());
+}
+
+void test_pyro_disarmed_switch_and_arm_with_switch_up_do_not_fire()
+{
+    PyroController p(pyroSettings());
+    uint32_t t = 0;
+    PyroController::Inputs in = pyroArmed(false);
+    in.armed = false;
+    pyroOnMs(p, in, t, 100);
+    in.switchOn = true;                                     // DISARM, ARMED_ONLY — нет
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, in, t, 3000));
+    in.armed = true;                                        // ARM с поднятым тумблером — нет
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, in, t, 3000));
+    TEST_ASSERT_TRUE(p.getState() == PyroController::State::SAFE);
+    in.switchOn = false;
+    pyroOnMs(p, in, t, 100);
+    in.switchOn = true;                                     // опустили и подняли в ARM — да
+    TEST_ASSERT_EQUAL_UINT32(1000, pyroOnMs(p, in, t, 3000));
+
+    // Без ARMED_ONLY — и на земле (пилот выбрал сам).
+    PyroController::Settings s = pyroSettings();
+    s.armedOnly = false;
+    PyroController ground(s);
+    in.armed = false;
+    in.switchOn = false;
+    t = 0;
+    pyroOnMs(ground, in, t, 100);
+    in.switchOn = true;
+    TEST_ASSERT_EQUAL_UINT32(1000, pyroOnMs(ground, in, t, 3000));
+}
+
+void test_pyro_link_loss_does_not_fire_unless_pilot_chose_failsafe()
+{
+    PyroController p(pyroSettings());
+    uint32_t t = 0;
+    pyroOnMs(p, pyroArmed(false), t, 100);
+    pyroOnMs(p, pyroArmed(true), t, 900);                    // держим 0.9 с
+    PyroController::Inputs lost = pyroArmed(true);          // каналы «застыли» поднятыми
+    lost.linkLost = true;
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, lost, t, 60000));
+    // Связь вернулась с поднятым тумблером — сначала опустить.
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(p, pyroArmed(true), t, 5000));
+    TEST_ASSERT_EQUAL_UINT16(0, p.getFireCount());
+
+    // PYRO_FAILSAFE_MS = 3 с: в ARM — импульс через 3 с, на земле — нет.
+    PyroController::Settings s = pyroSettings();
+    s.failsafeMs = 3000;
+    PyroController fs(s);
+    PyroController::Inputs ground = lost;
+    ground.armed = false;
+    t = 0;
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(fs, ground, t, 10000));
+    TEST_ASSERT_EQUAL_UINT32(0, pyroOnMs(fs, lost, t, 2998));
+    TEST_ASSERT_EQUAL_UINT32(1000, pyroOnMs(fs, lost, t, 10000));
+    TEST_ASSERT_TRUE(fs.getLastCause() == PyroController::Cause::FAILSAFE);
+    TEST_ASSERT_EQUAL_UINT16(1, fs.getFireCount());
+}
+
+void test_pyro_studio_test_only_disarmed_and_repeatable()
+{
+    PyroController p(pyroSettings());
+    uint32_t t = 0;
+    PyroController::Inputs in;
+    p.update(in, t);
+    TEST_ASSERT_FALSE(p.startTest(true, t));                // ARM — нет
+    TEST_ASSERT_TRUE(p.startTest(false, t));
+    TEST_ASSERT_FALSE(p.startTest(false, t));               // идёт импульс
+    TEST_ASSERT_EQUAL_UINT32(1000, pyroOnMs(p, in, t, 3000));
+    TEST_ASSERT_TRUE(p.getState() == PyroController::State::SAFE);   // не блокирует
+    TEST_ASSERT_TRUE(p.startTest(false, t));
+    TEST_ASSERT_EQUAL_UINT32(1000, pyroOnMs(p, in, t, 3000));
+    // Импульс доводится до конца, даже если в это время ARM/потеря связи.
+    TEST_ASSERT_TRUE(p.startTest(false, t));
+    PyroController::Inputs armedLost = pyroArmed(false);
+    armedLost.linkLost = true;
+    TEST_ASSERT_EQUAL_UINT32(1000, pyroOnMs(p, armedLost, t, 3000));
+}
+
+void test_flight_outputs_write_pyro_only_on_change()
+{
+    FakeBoard board;
+    FlightOutputs outputs(board);
+    outputs.setPyro(false);
+    outputs.setPyro(false);
+    TEST_ASSERT_EQUAL_UINT(1, board.pyroWrites);            // первая запись — LOW
+    outputs.setPyro(true);
+    outputs.setPyro(true);
+    TEST_ASSERT_EQUAL_UINT(2, board.pyroWrites);
+    TEST_ASSERT_TRUE(board.pyro);
+    TEST_ASSERT_TRUE(outputs.getPyro());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -782,5 +969,12 @@ int main()
     RUN_TEST(test_light_find_me_after_landing_and_lost_link_on_ground);
     RUN_TEST(test_light_test_runs_only_disarmed_and_ends);
     RUN_TEST(test_flight_outputs_write_light_only_on_change);
+    RUN_TEST(test_pyro_switch_on_at_boot_never_fires);
+    RUN_TEST(test_pyro_hold_gives_one_pulse_of_exact_length_then_locks);
+    RUN_TEST(test_pyro_glitches_and_garbage_in_channel_do_not_fire);
+    RUN_TEST(test_pyro_disarmed_switch_and_arm_with_switch_up_do_not_fire);
+    RUN_TEST(test_pyro_link_loss_does_not_fire_unless_pilot_chose_failsafe);
+    RUN_TEST(test_pyro_studio_test_only_disarmed_and_repeatable);
+    RUN_TEST(test_flight_outputs_write_pyro_only_on_change);
     return UNITY_END();
 }
