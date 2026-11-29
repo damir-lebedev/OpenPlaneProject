@@ -1433,6 +1433,72 @@ void test_esc_protocol_order_and_min_command_from_settings()
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, copterParams.modelTune().idle, copterController.getTune().idle);
 }
 
+// 119: телеметрия iBUS и SmartPort на своём UART — один провод (TX), ответ на опрос
+// приёмника в следующий такт, приём снова включается, когда ответ ушёл.
+void test_rx_telemetry_ibus_and_smartport_port()
+{
+    RcChannels rc;
+    run(rc, 0.1);
+    const uint8_t gpsWas = static_cast<uint8_t>(copterParams.value(copter::PARAM_SERIAL_GPS_UART));
+    copterParams.setValue(copter::PARAM_SERIAL_GPS_UART, 0, 0);
+    copterParams.setValue(copter::PARAM_SERIAL_TLM_UART, 0, 3);
+    copterParams.setValue(copter::PARAM_TLM_PROTOCOL, 0, 1);   // IBUS
+    setupPorts();
+    TEST_ASSERT_TRUE_MESSAGE(contains(takeSerial(), "телеметрия UART3 iBUS"), "лог портов");
+    HardwareSerial& wire = port(Config::PORT_UART_TX[3]);   // полудуплекс: один пин — TX
+    TEST_ASSERT_TRUE(wire.isHalfDuplex());
+    TEST_ASSERT_EQUAL_UINT32(115200, wire.baud());
+    TEST_ASSERT_FALSE(wire.isTxInverted());
+    run(rc, 0.1);   // снимок данных
+
+    const auto ibusPoll = [&](uint8_t cmd, uint8_t addr) {
+        uint8_t f[4] = { 4, static_cast<uint8_t>(cmd | addr), 0, 0 };
+        const uint16_t sum = copter::ibus::checksum(f, 2);
+        f[2] = static_cast<uint8_t>(sum);
+        f[3] = static_cast<uint8_t>(sum >> 8);
+        wire.clearTx();
+        wire.pushRx(f, 4);
+        run(rc, 0.005);
+        return wire.takeTx();
+    };
+    std::string tx = ibusPoll(copter::ibus::CMD_DISCOVER, 1);
+    TEST_ASSERT_EQUAL_UINT32(4, tx.size());
+    TEST_ASSERT_EQUAL_HEX8(0x81, static_cast<uint8_t>(tx[1]));
+    tx = ibusPoll(copter::ibus::CMD_VALUE, 1);   // напряжение, 0,01 В: 6S 25,2 В
+    TEST_ASSERT_EQUAL_UINT32(6, tx.size());
+    const int cv = static_cast<uint8_t>(tx[2]) | static_cast<uint8_t>(tx[3]) << 8;
+    TEST_ASSERT_INT_WITHIN(30, 2520, cv);
+    TEST_ASSERT_TRUE(wire.halfDuplexRxCount() > 0);
+
+    // SmartPort: 57600, линия инвертирована (H743 умеет), первый ответ — VFAS
+    copterParams.setValue(copter::PARAM_TLM_PROTOCOL, 0, 0);
+    setupPorts();
+    takeSerial();
+    HardwareSerial& sport = port(Config::PORT_UART_TX[3]);
+    TEST_ASSERT_EQUAL_UINT32(57600, sport.baud());
+    TEST_ASSERT_TRUE(sport.isTxInverted());
+    TEST_ASSERT_TRUE(sport.isRxInverted());
+    run(rc, 0.1);
+    const uint8_t poll[2] = { copter::sport::START, copter::sport::SENSOR_ID };
+    sport.pushRx(poll, 2);
+    run(rc, 0.005);
+    tx = sport.takeTx();
+    TEST_ASSERT_TRUE(tx.size() >= 8);
+    TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(tx[0]));
+    TEST_ASSERT_EQUAL_HEX8(0x10, static_cast<uint8_t>(tx[1]));   // 0x0210 VFAS
+    TEST_ASSERT_EQUAL_HEX8(0x02, static_cast<uint8_t>(tx[2]));
+    const uint8_t other[2] = { copter::sport::START, 0x0D };   // чужой датчик — молчим
+    sport.pushRx(other, 2);
+    run(rc, 0.005);
+    TEST_ASSERT_EQUAL_UINT32(0, sport.takeTx().size());
+
+    copterParams.setValue(copter::PARAM_SERIAL_TLM_UART, 0, 0);
+    copterParams.setValue(copter::PARAM_SERIAL_GPS_UART, 0, gpsWas);
+    setupPorts();
+    takeSerial();
+    TEST_ASSERT_FALSE(tlmPort.isOpen());
+}
+
 int main()
 {
     wireUpBoard();
@@ -1457,5 +1523,6 @@ int main()
     RUN_TEST(test_dshot_eight_motors_timers_and_af);
     RUN_TEST(test_dshot_bidirectional_telemetry);
     RUN_TEST(test_esc_protocol_order_and_min_command_from_settings);
+    RUN_TEST(test_rx_telemetry_ibus_and_smartport_port);
     return UNITY_END();
 }

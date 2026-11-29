@@ -40,6 +40,7 @@
 #include "copter/CopterController.h"
 #include "copter/CrsfMsp.h"
 #include "copter/CrsfTelemetry.h"
+#include "copter/RxTelemetry.h"
 #include "copter/DisplayPort.h"
 #include "copter/Compass.h"
 #include "copter/Declination.h"
@@ -54,6 +55,7 @@
 #include "hal/stm32/Stm32FlashStorage.h"
 #include "hal/stm32/Stm32MotorOutput.h"
 #include "hal/stm32/Stm32SpiBus.h"
+#include "hal/stm32/Stm32TelemetryPort.h"
 #include "hal/stm32/Stm32VtxPort.h"
 #include "rc/RcReceiver.h"
 #include "sensors/SensorInterface.h"
@@ -236,6 +238,13 @@ static uint32_t lastGpsMs = 0, lastTelemetryMs = 0;
 copter::CrsfTelemetry crsfTelemetry;
 copter::CrsfMsp crsfMsp;   // настройка с пульта: Lua-скрипты BF, VTX Admin ELRS
 static bool crsfTelemetryOn = false;
+// 119: телеметрия SmartPort / iBUS на своём UART (copter/RxTelemetry.h)
+Stm32TelemetryPort tlmPort;
+copter::IbusTelemetry ibusTelemetry;
+copter::SmartPortTelemetry smartPortTelemetry;
+static copter::TlmProtocol tlmProtocol = copter::TlmProtocol::SMARTPORT;
+static copter::RxTelemetryData tlmData;   // снимок раз в 50 мс, отвечаем из него
+static uint32_t lastTlmDataMs = 0;
 static copter::CopterMode switchMode = copter::CopterMode::ACRO;   // режим на тумблерах (без ARM — для пульта)
 static volatile bool sticksUp = false;   // газ или тангаж вверх — убрать статистику OSD
 
@@ -618,11 +627,10 @@ static const char* crsfModeName(copter::CopterMode m)
     }
 }
 
-// Следующий кадр телеметрии CRSF — в UART приёмника (copter/CrsfTelemetry.h).
-static void sendTelemetry()
+// Что показать в пульте — общее для CRSF, SmartPort и iBUS.
+static void fillTelemetry(copter::CrsfTelemetryData& d)
 {
     const copter::CopterStatus& s = copterController.getStatus();
-    copter::CrsfTelemetryData d;
     d.volts = battery.volts();
     d.amps = battery.amps();
     d.mahDrawn = battery.mahDrawn();
@@ -645,9 +653,61 @@ static void sendTelemetry()
     const char* name = s.turtle ? "TURT" : rescue ? "RTH" : crsfModeName(mode);   // turtle mode — как OSD BF
     copter::CrsfTelemetry::modeName(d.mode, sizeof(d.mode), name, copterController.isArmed(),
                                     s.state == copter::CopterState::FAILSAFE && !rescue);
+}
+
+// Следующий кадр телеметрии CRSF — в UART приёмника (copter/CrsfTelemetry.h).
+static void sendTelemetry()
+{
+    copter::CrsfTelemetryData d;
+    fillTelemetry(d);
     uint8_t frame[copter::CrsfTelemetry::MAX_FRAME];
     const uint8_t n = crsfTelemetry.next(d, frame);
     if (n) board.rcUart().write(frame, n);
+}
+
+// 119: снимок для SmartPort / iBUS — раз в 50 мс, ответы на опрос — каждый такт.
+static void updateRxTelemetryData()
+{
+    fillTelemetry(tlmData);
+    const copter::CopterStatus& s = copterController.getStatus();
+    tlmData.armed = copterController.isArmed();
+    tlmData.armReady = s.armBlockers == 0;
+    tlmData.cellVolts = battery.cells() ? battery.averageCellVolts() : 0.0f;
+    tlmData.heightM = s.altitude;
+    tlmData.homeSet = gpsHome.hasHome();
+    tlmData.homeDistM = tlmData.homeSet ? gpsHome.distanceM() : 0.0f;
+    const bool rescue = (s.rescuePhase != copter::RescuePhase::IDLE && s.rescuePhase != copter::RescuePhase::ABORT) ||
+                        s.deadReckPhase != copter::DeadReckonPhase::IDLE;
+    const copter::CopterMode mode = tlmData.armed ? s.mode : switchMode;
+    using F = copter::TlmFlight;
+    tlmData.flight = s.turtle ? F::TURTLE
+                     : rescue ? F::RESCUE
+                     : s.state == copter::CopterState::FAILSAFE ? F::FAILSAFE
+                     : mode == copter::CopterMode::ANGLE ? F::ANGLE
+                     : mode == copter::CopterMode::HORIZON ? F::HORIZON
+                     : mode == copter::CopterMode::ALT_HOLD ? F::ALT_HOLD
+                     : mode == copter::CopterMode::POS_HOLD ? F::POS_HOLD
+                     : F::ACRO;
+}
+
+static void serviceRxTelemetry()
+{
+    if (!tlmPort.isOpen()) return;
+    if (millis() - lastTlmDataMs >= 50)
+    {
+        lastTlmDataMs = millis();
+        updateRxTelemetryData();
+    }
+    tlmPort.service(micros());
+    int c;
+    uint8_t out[copter::SmartPortTelemetry::MAX_FRAME];
+    while (!tlmPort.busy() && (c = tlmPort.read()) >= 0)
+    {
+        const uint8_t b = static_cast<uint8_t>(c);
+        const uint8_t n = tlmProtocol == copter::TlmProtocol::IBUS ? ibusTelemetry.feed(b, tlmData, out)
+                                                                   : smartPortTelemetry.feed(b, tlmData, out);
+        if (n) tlmPort.send(out, n, micros());
+    }
 }
 
 // MSP с пульта (CRSF 0x7A/0x7C): собрать запрос, ответить через CopterMsp.
@@ -1328,6 +1388,7 @@ static void flightTask(void*)
         vtx.request(vtxWanted);
         vtx.update(millis());
         pollDevicePort(vtxWanted);
+        serviceRxTelemetry();
         copterConsole.mspHandler().setVtx(&vtx.state(), vtx.levelCount());
         copterConsole.setOutputs(out);
         copterConsole.setHeading(headingDeg());
@@ -1413,9 +1474,20 @@ static void setupPorts()
     vtxPort.rebind(vtxUart ? Config::PORT_UART_TX[vtxUart] : -1);
     gpsPortOn = gpsPins[0] >= 0;
     mspPortOn = msp[1] >= 0;
-    Serial.printf("Порты: приёмник UART%u, GPS UART%u, MSP UART%u, ESC UART%u, VTX UART%u (0 — нет; serial — как в BF)\n",
+    // 119: SmartPort — 57600 и инверсия, iBUS — 115200 прямо; tlm_inverted — наоборот
+    const uint8_t tlmUart = m[copter::PortRole::TELEMETRY];
+    tlmProtocol = static_cast<copter::TlmProtocol>(static_cast<uint8_t>(copterParams.value(copter::PARAM_TLM_PROTOCOL)));
+    const bool smartPort = tlmProtocol == copter::TlmProtocol::SMARTPORT;
+    const bool inverted = smartPort != (copterParams.value(copter::PARAM_TLM_INVERTED) > 0.5f);
+    tlmPort.rebind(tlmUart ? Config::PORT_UART_TX[tlmUart] : -1);
+    tlmPort.open(smartPort ? 57600 : 115200, inverted);
+#if defined(STM32F4xx)
+    if (tlmUart && inverted)
+        Serial.printf("Порты: у F405 нет инверсии UART — для SmartPort возьмите неинвертированный S.Port и tlm_inverted = ON\n");
+#endif
+    Serial.printf("Порты: приёмник UART%u, GPS UART%u, MSP UART%u, ESC UART%u, VTX UART%u, телеметрия UART%u %s (0 — нет; serial — как в BF)\n",
                   m[copter::PortRole::RX], m[copter::PortRole::GPS], m[copter::PortRole::MSP],
-                  m[copter::PortRole::ESC_SENSOR], vtxUart);
+                  m[copter::PortRole::ESC_SENSOR], vtxUart, tlmUart, smartPort ? "SmartPort" : "iBUS");
 }
 
 static void setupCopter(KeyValueStore& store)
@@ -1451,8 +1523,12 @@ static void setupCopter(KeyValueStore& store)
     copterParams.setTableDefault(copter::PARAM_IBATA_OFFSET, Config::BOARD_IBATA_OFFSET_MV);
     // провод VTX теперь можно назначить на любой UART (P63): без него протокол и так NONE
     copterParams.setTableDefault(copter::PARAM_VTX_PROTOCOL, static_cast<float>(copter::VtxProtocol::AUTO));
+    static_assert(sizeof(Config::PORT_DEFAULT) == copter::PORT_ROLES, "Config::PORT_DEFAULT и PortRole разошлись");
     for (uint8_t i = 0; i < copter::PORT_ROLES; ++i)
         copterParams.setTableDefault(copter::portParam(static_cast<copter::PortRole>(i)), Config::PORT_DEFAULT[i]);
+#if defined(OPB_TLM_PROTOCOL_IBUS)   // в дампе BF телеметрия iBUS (tools/bf_board.py)
+    copterParams.setTableDefault(copter::PARAM_TLM_PROTOCOL, static_cast<float>(copter::TlmProtocol::IBUS));
+#endif
     copter::AuxRange fallback[copter::RcConfig::AUX_SLOTS];
     copterParams.rc().setFallback(fallback, CopterConfig::defaultAux(fallback, copter::RcConfig::AUX_SLOTS));
     copterParams.begin(copterBuild, CopterConfig::LOOP_HZ, CopterConfig::ESC_PROTOCOL, CopterConfig::applyOverrides);

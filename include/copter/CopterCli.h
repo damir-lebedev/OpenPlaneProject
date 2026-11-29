@@ -1019,13 +1019,20 @@ namespace copter
         }
 
         // P63: `serial` — как в BF; без аргументов — все UART платы и USB.
-        bool vtxIsTramp() const { return lroundf(params.value(PARAM_VTX_PROTOCOL)) == 2; }   // VtxProtocol::TRAMP
+        // Варианты ролей для битов `serial`: Tramp (vtx_protocol) и iBUS (tlm_protocol).
+        uint8_t portVariant() const
+        {
+            uint8_t v = 0;
+            if (lroundf(params.value(PARAM_VTX_PROTOCOL)) == 2) v |= PortVariant::TRAMP;   // VtxProtocol::TRAMP
+            if (lroundf(params.value(PARAM_TLM_PROTOCOL)) == 1) v |= PortVariant::IBUS;    // TlmProtocol::IBUS
+            return v;
+        }
 
         void dumpSerial(bool onlyChanged)
         {
             if (!boardPorts.any()) return;
             const PortMap now = portMap(params), def = portMap(params, true);
-            const bool tramp = vtxIsTramp();
+            const uint8_t tramp = portVariant();
             bool header = false;
             char row[48];
             for (uint8_t n = 1; n <= MAX_UARTS; ++n)
@@ -1075,6 +1082,11 @@ namespace copter
                       static_cast<unsigned long>(r.ignored));
             }
             if (r.uart == SERIAL_VCP_ID) return;
+            if (r.ibus >= 0 && lroundf(params.value(PARAM_TLM_PROTOCOL)) != r.ibus)
+            {
+                params.setValue(PARAM_TLM_PROTOCOL, 0, r.ibus);   // бит 4096 — iBUS, 32 — SmartPort
+                dirty = true;
+            }
             if (!(m == portMap(params)))
             {
                 setPortMap(params, m);

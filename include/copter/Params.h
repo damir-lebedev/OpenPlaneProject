@@ -400,6 +400,8 @@ namespace copter
         PARAM_RTH_BREADCRUMBS,
         PARAM_RTH_PATH_M,
         PARAM_CRSF_TELEMETRY,
+        PARAM_TLM_PROTOCOL,            // 119: SmartPort/iBUS (copter/RxTelemetry.h)
+        PARAM_TLM_INVERTED,
         PARAM_BLACKBOX_DEVICE,
         PARAM_BLACKBOX_MODE,
         PARAM_BLACKBOX_SAMPLE_RATE,
@@ -631,6 +633,7 @@ namespace copter
         PARAM_SERIAL_MSP_UART,
         PARAM_SERIAL_ESC_UART,
         PARAM_SERIAL_VTX_UART,
+        PARAM_SERIAL_TLM_UART,
         PARAM_COUNT
     };
 
@@ -655,6 +658,7 @@ namespace copter
         // порядок — как Config::RxProtocol (static_assert в main_copter.cpp)
         static const char* const RX_PROVIDERS[] = { "IBUS", "SBUS", "CRSF", "GHST", "FPORT", "SPEK1024", "SPEK2048" };
         static const char* const OFF_ON[] = { "OFF", "ON" };
+        static const char* const TLM_PROTOCOLS[] = { "SMARTPORT", "IBUS" };   // как TlmProtocol
         // порядок — как EscProtocol (имена — как motor_pwm_protocol в BF)
         static const char* const ESC_PROTOCOLS[] = { "PWM", "ONESHOT125", "ONESHOT42", "MULTISHOT",
                                                     "DSHOT150", "DSHOT300", "DSHOT600" };
@@ -1080,6 +1084,10 @@ namespace copter
               "сколько метров пути помнить для высоты возврата: не ниже наибольшей высоты на них + gps_rescue_initial_climb; 0 — выключено" },
             { "crsf_telemetry", kEnum, kMaster, kGroupRx, 0, 1, 1, kTable, "", OFF_ON, 2,
               "телеметрия в пульт по CRSF: батарея, GPS, ориентация, режим" },
+            { "tlm_protocol", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", TLM_PROTOCOLS, 2,
+              "телеметрия на serial_tlm_uart: SMARTPORT — FrSky S.Port (X8R, R-XSR, XM+), IBUS — вход SENS FlySky (FS-iA6B, FS-X6B); в serial — бит 32 или 4096" },
+            { "tlm_inverted", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", OFF_ON, 2,
+              "ON — обратная полярность линии: неинвертированный S.Port (площадка «uninverted» приёмника); на F405 SmartPort только так — инверсии в UART нет" },
             { "blackbox_device", kEnum, kMaster, kGroupBlackbox, 0, 3, 2, kTable, "", BLACKBOX_DEVICES, 4,
               "куда писать чёрный ящик: SPIFLASH — флеш платы (F405), SDCARD — файл BLACKBOX.BIN на карте (H743), NONE — не писать" },
             { "blackbox_mode", kEnum, kMaster, kGroupBlackbox, 0, 2, 0, kTable, "", BLACKBOX_MODES, 3,
@@ -1540,6 +1548,8 @@ namespace copter
               "UART телеметрии регуляторов (провод TLM, BLHeli_32/AM32), 0 — нет; занимает порт, данные пока не читаются" },
             { "serial_vtx_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
               "UART провода SmartAudio/Tramp видеопередатчика (ножка TX), 0 — нет" },
+            { "serial_tlm_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
+              "UART телеметрии в пульт по SmartPort или iBUS (tlm_protocol): один провод на ножку TX, 0 — нет" },
         };
         static_assert(sizeof(table) / sizeof(table[0]) == PARAM_COUNT, "таблица настроек и ParamId разошлись");
         return table;

@@ -118,6 +118,7 @@ public:
 
     // STM32duino: инверсия RX — до begin().
     void setRxInvert() { rxInverted = true; }
+    void setTxInvert() { txInverted = true; }
 
     // STM32duino, полудуплекс: дождаться отправки и снова слушать линию.
     void enableHalfDuplexRx() { halfDuplexRxCalls++; }
@@ -205,6 +206,7 @@ public:
     int8_t txPin() const { return tx; }
     bool isStarted() const { return started; }
     bool isRxInverted() const { return rxInverted; }
+    bool isTxInverted() const { return txInverted; }
     unsigned beginCount() const { return beginCalls; }
     size_t txBuffer() const { return txBufferSize; }
 
@@ -220,6 +222,7 @@ public:
         rx = tx = -1;
         started = false;
         rxInverted = false;
+        txInverted = false;
         beginCalls = 0;
         txBufferSize = 0;
         txRoom = 4096;
@@ -237,6 +240,7 @@ private:
     std::vector<unsigned long> baudHistory;
     unsigned flushCalls = 0;
     uint32_t frameConfig = 0;
+    bool txInverted = false;
     int8_t rx = -1;
     int8_t tx = -1;
     bool started = false;

@@ -33,6 +33,7 @@
 #include "copter/CopterController.h"
 #include "copter/CrsfMsp.h"
 #include "copter/CrsfTelemetry.h"
+#include "copter/RxTelemetry.h"
 #include "copter/Declination.h"
 #include "copter/DynamicIdle.h"
 #include "copter/DisplayPort.h"
@@ -4451,10 +4452,131 @@ void test_copter_description_is_params()
 // P63: `serial` как в BF — что на каком UART; роли — настройки serial_*_uart.
 // Плата как SpeedyBee F405 V4: UART1…6, у UART5 только RX; приёмник UART2,
 // MSP UART4, телеметрия ESC UART5.
+// 119 · iBUS: опрос «есть кто?» → эхо, тип → тип и размер, значение — в единицах FlySky.
+void test_ibus_telemetry_answers_poll()
+{
+    RxTelemetryData d;
+    d.volts = 16.42f;
+    d.amps = 12.5f;
+    d.cellVolts = 4.105f;
+    d.armed = true;
+    d.flight = TlmFlight::ALT_HOLD;
+    d.gps = true;
+    d.latitude = 55.7558;
+    d.longitude = -37.6173;
+    IbusTelemetry t;
+    uint8_t out[IbusTelemetry::MAX_FRAME];
+    const auto poll = [&](uint8_t cmd, uint8_t addr) -> uint8_t {
+        uint8_t f[4] = { 4, static_cast<uint8_t>(cmd | addr), 0, 0 };
+        const uint16_t sum = ibus::checksum(f, 2);
+        f[2] = static_cast<uint8_t>(sum);
+        f[3] = static_cast<uint8_t>(sum >> 8);
+        uint8_t n = 0;
+        for (uint8_t b : f) n = t.feed(b, d, out);
+        return n;
+    };
+    // мусор на линии перед кадром не мешает (окно сдвигается)
+    TEST_ASSERT_EQUAL_UINT8(0, t.feed(0x55, d, out));
+    TEST_ASSERT_EQUAL_UINT8(0, poll(ibus::CMD_TYPE, 1));   // до «есть кто?» адресов у нас нет
+    TEST_ASSERT_EQUAL_UINT8(4, poll(ibus::CMD_DISCOVER, 1));
+    TEST_ASSERT_EQUAL_UINT8(0x81, out[1]);
+    TEST_ASSERT_EQUAL_UINT16(ibus::checksum(out, 2), out[2] | out[3] << 8);
+    TEST_ASSERT_EQUAL_UINT8(1, t.baseAddress());
+    TEST_ASSERT_EQUAL_UINT8(ibus::SENSOR_COUNT, t.sensorCount());
+
+    TEST_ASSERT_EQUAL_UINT8(6, poll(ibus::CMD_TYPE, 1));
+    TEST_ASSERT_EQUAL_UINT8(ibus::EXTERNAL_VOLTAGE, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(2, out[3]);
+    TEST_ASSERT_EQUAL_UINT8(6, poll(ibus::CMD_VALUE, 1));
+    TEST_ASSERT_EQUAL_UINT16(1642, out[2] | out[3] << 8);
+    TEST_ASSERT_EQUAL_UINT16(ibus::checksum(out, 4), out[4] | out[5] << 8);
+    poll(ibus::CMD_VALUE, 3);   // ток, 0,01 А
+    TEST_ASSERT_EQUAL_UINT16(1250, out[2] | out[3] << 8);
+    poll(ibus::CMD_VALUE, 6);   // режим: удержание высоты = 2
+    TEST_ASSERT_EQUAL_UINT16(2, out[2] | out[3] << 8);
+    // широта — 4 байта, 1e-7°; долгота с минусом
+    TEST_ASSERT_EQUAL_UINT8(6, poll(ibus::CMD_TYPE, 11));
+    TEST_ASSERT_EQUAL_UINT8(ibus::GPS_LAT, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(4, out[3]);
+    TEST_ASSERT_EQUAL_UINT8(8, poll(ibus::CMD_VALUE, 11));
+    TEST_ASSERT_EQUAL_INT32(557558000, static_cast<int32_t>(out[2] | out[3] << 8 | out[4] << 16 | static_cast<uint32_t>(out[5]) << 24));
+    poll(ibus::CMD_VALUE, 12);
+    TEST_ASSERT_EQUAL_INT32(-376173000, static_cast<int32_t>(out[2] | out[3] << 8 | out[4] << 16 | static_cast<uint32_t>(out[5]) << 24));
+    // чужой адрес и битая сумма — молчим
+    TEST_ASSERT_EQUAL_UINT8(0, poll(ibus::CMD_VALUE, 0));
+    const uint8_t bad[4] = { 4, 0xA1, 0x00, 0x00 };
+    uint8_t n = 0;
+    for (uint8_t b : bad) n = t.feed(b, d, out);
+    TEST_ASSERT_EQUAL_UINT8(0, n);
+
+    // первый опрошенный адрес 5 (до нас на шине датчик напряжения): адресов до 15 — 11
+    IbusTelemetry late;
+    uint8_t f[4] = { 4, 0x85, 0, 0 };
+    const uint16_t sum = ibus::checksum(f, 2);
+    f[2] = static_cast<uint8_t>(sum);
+    f[3] = static_cast<uint8_t>(sum >> 8);
+    for (uint8_t b : f) late.feed(b, d, out);
+    TEST_ASSERT_EQUAL_UINT8(5, late.baseAddress());
+    TEST_ASSERT_EQUAL_UINT8(11, late.sensorCount());
+}
+
+// 119 · SmartPort: отвечаем только на номер 0x1B, значения по кругу, CRC и подмена 0x7E/0x7D.
+void test_smartport_telemetry_answers_poll()
+{
+    // CRC и подмена байтов: значение с 0x7E внутри
+    uint8_t out[SmartPortTelemetry::MAX_FRAME];
+    uint8_t n = SmartPortTelemetry::frame(sport::VFAS, 0x7E, out);
+    TEST_ASSERT_EQUAL_UINT8(9, n);   // 8 байт + один подменённый
+    TEST_ASSERT_EQUAL_UINT8(0x10, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x10, out[1]);
+    TEST_ASSERT_EQUAL_UINT8(0x02, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(0x7D, out[3]);
+    TEST_ASSERT_EQUAL_UINT8(0x5E, out[4]);
+    // сумма по кадру вместе с CRC даёт 0xFF (правило FrSky)
+    const uint8_t raw[8] = { 0x10, 0x10, 0x02, 0x7E, 0, 0, 0, out[8] };
+    TEST_ASSERT_EQUAL_UINT8(0, sport::crc(raw, 8));
+
+    RxTelemetryData d;
+    d.volts = 16.8f;
+    d.amps = 3.4f;
+    d.percentLeft = 77.0f;
+    d.armed = false;
+    d.armReady = true;
+    d.flight = TlmFlight::ANGLE;
+    SmartPortTelemetry t;
+    TEST_ASSERT_EQUAL_UINT8(0, t.feed(sport::START, d, out));
+    TEST_ASSERT_EQUAL_UINT8(0, t.feed(0x0D, d, out));   // чужой датчик
+    TEST_ASSERT_EQUAL_UINT8(0, t.feed(sport::SENSOR_ID, d, out));   // без 0x7E перед ним — не опрос
+    const auto poll = [&]() -> uint32_t {
+        t.feed(sport::START, d, out);
+        const uint8_t len = t.feed(sport::SENSOR_ID, d, out);
+        TEST_ASSERT_TRUE(len >= 8);   // CRC может удвоиться, ID и значение — нет
+        return static_cast<uint32_t>(out[1] | out[2] << 8) << 16 | out[3] | out[4] << 8;
+    };
+    TEST_ASSERT_EQUAL_HEX32(static_cast<uint32_t>(sport::VFAS) << 16 | 1680, poll());
+    TEST_ASSERT_EQUAL_HEX32(static_cast<uint32_t>(sport::CURR) << 16 | 34, poll());
+    TEST_ASSERT_EQUAL_HEX32(static_cast<uint32_t>(sport::FUEL) << 16 | 77, poll());
+    poll();   // A4
+    poll();   // ALT
+    poll();   // VARIO
+    poll();   // HEADING
+    TEST_ASSERT_EQUAL_HEX32(static_cast<uint32_t>(sport::T1) << 16 | 11, poll());   // можно ARM + ANGLE
+    TEST_ASSERT_EQUAL_HEX32(static_cast<uint32_t>(sport::T2) << 16 | 0, poll());
+    // без GPS и дома координаты пропускаются — снова напряжение
+    TEST_ASSERT_EQUAL_HEX32(static_cast<uint32_t>(sport::VFAS) << 16 | 1680, poll());
+
+    // координаты FrSky: минуты × 10000, бит 31 — долгота, бит 30 — минус
+    TEST_ASSERT_EQUAL_HEX32(33453480u, sport::coordinate(55.7558, false));
+    TEST_ASSERT_EQUAL_HEX32(0xC0000000u | 22570380u, sport::coordinate(-37.6173, true));
+    d.armed = true;
+    d.flight = TlmFlight::RESCUE;
+    TEST_ASSERT_EQUAL_INT32(5 + 10 + 1000, sport::modeDigits(d));
+}
+
 void test_cli_serial_ports_like_betaflight()
 {
     CopterParams& p = five5Params();
-    const float defaults[PORT_ROLES] = { 2, 0, 4, 5, 0 };
+    const float defaults[PORT_ROLES] = { 2, 0, 4, 5, 0, 0 };
     for (uint8_t i = 0; i < PORT_ROLES; ++i) p.setTableDefault(portParam(static_cast<PortRole>(i)), defaults[i]);
     Bench b;
     b.ctl.configure(p.tune());
@@ -4507,9 +4629,9 @@ void test_cli_serial_ports_like_betaflight()
     TEST_ASSERT_EQUAL_FLOAT(1, p.value(PARAM_SERIAL_GPS_UART));
     TEST_ASSERT_EQUAL_FLOAT(0, p.value(PARAM_SERIAL_VTX_UART));
 
-    // чужие биты (FrSky 4, iBUS-телеметрия 4096) — пропущены, своё применено; USB — только MSP
-    cli.execute("serial 1 4160 115200 57600 0 115200");
-    TEST_ASSERT_TRUE(has(port.take(), "# serial UART2: функций 0x1000 у нас нет"));
+    // чужие биты (FrSky HUB 4, MAVLink 512) — пропущены, своё применено; USB — только MSP
+    cli.execute("serial 1 580 115200 57600 0 115200");
+    TEST_ASSERT_TRUE(has(port.take(), "# serial UART2: функций 0x204 у нас нет"));
     TEST_ASSERT_EQUAL_FLOAT(2, p.value(PARAM_SERIAL_RX_UART));
     cli.execute("serial 20 5 115200 57600 0 115200");
     out = port.take();
@@ -4525,6 +4647,24 @@ void test_cli_serial_ports_like_betaflight()
     port.take();
     cli.execute("serial");
     TEST_ASSERT_TRUE(has(port.take(), "serial 5 8192 115200 57600 0 115200\r\n"));
+
+    // 119: телеметрия iBUS (4096) на UART4 — роль и tlm_protocol = IBUS; SmartPort (32) — обратно
+    cli.execute("serial 3 4096 115200 57600 0 115200");
+    port.take();
+    TEST_ASSERT_EQUAL_FLOAT(4, p.value(PARAM_SERIAL_TLM_UART));
+    TEST_ASSERT_EQUAL_FLOAT(1, p.value(PARAM_TLM_PROTOCOL));
+    cli.execute("serial");
+    TEST_ASSERT_TRUE(has(port.take(), "serial 3 4096 115200 57600 0 115200\r\n"));
+    cli.execute("serial 3 32 115200 57600 0 115200");
+    port.take();
+    TEST_ASSERT_EQUAL_FLOAT(0, p.value(PARAM_TLM_PROTOCOL));
+    cli.execute("serial");
+    TEST_ASSERT_TRUE(has(port.take(), "serial 3 32 115200 57600 0 115200\r\n"));
+    cli.execute("serial 3 4128 115200 57600 0 115200");
+    TEST_ASSERT_TRUE(has(port.take(), "SmartPort и iBUS сразу"));
+    cli.execute("serial 3 0 115200 57600 0 115200");
+    port.take();
+    TEST_ASSERT_EQUAL_FLOAT(0, p.value(PARAM_SERIAL_TLM_UART));
 
     // diff Betaflight той же платы в batch: строки по одной, перестановка ролей без ошибок
     cli.execute("batch start");
@@ -11964,6 +12104,8 @@ int main()
     RUN_TEST(test_rc_tables_survive_flash);
     RUN_TEST(test_copter_description_is_params);
     RUN_TEST(test_cli_aux_map_rxrange_and_diff);
+    RUN_TEST(test_ibus_telemetry_answers_poll);
+    RUN_TEST(test_smartport_telemetry_answers_poll);
     RUN_TEST(test_cli_serial_ports_like_betaflight);
     RUN_TEST(test_rxfail_table_like_betaflight);
     RUN_TEST(test_rx_input_rxfail_values);

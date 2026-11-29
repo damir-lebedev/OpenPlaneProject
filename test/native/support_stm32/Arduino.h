@@ -104,6 +104,9 @@ typedef uint32_t PinName;
 #define PE15 STM32_FAKE_PIN(4, 15)
 
 using Uart = HardwareSerial;
+#ifndef SERIAL_TX_BUFFER_SIZE
+#define SERIAL_TX_BUFFER_SIZE 64   // как у STM32duino
+#endif
 
 inline void noInterrupts() { ++fake::tasks().criticalEntries; }
 inline void interrupts() {}

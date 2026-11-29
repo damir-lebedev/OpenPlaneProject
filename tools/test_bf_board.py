@@ -199,6 +199,7 @@ class BfBoardTest(unittest.TestCase):
         self.assertIn("#define OPB_UART_GPS 6", text)
         self.assertIn("#define OPB_UART_VTX 4", text)
         self.assertIn("#define OPB_VTX_PROTOCOL_SMARTAUDIO 1", text)
+        self.assertIn("#define OPB_UART_TLM 0", text)
         self.assertIn("#define OPB_SPI3_SCK -1", text)
         self.assertIn("#define OPB_GYRO_CS PA4", text)
         self.assertIn("#define OPB_I2C_SENSORS 1", text)
@@ -211,6 +212,15 @@ class BfBoardTest(unittest.TestCase):
         self.assertIn("#define OPB_PINIO_PINS PC5, PB5, -1, -1", text)
         self.assertIn("#define OPB_PINIO_BOX 40, 41, 255, 255", text)
         self.assertIn("#define OPB_PINIO_INVERTED 0, 1, 0, 0", text)
+
+    def test_telemetry_port(self):
+        # 119: телеметрия SmartPort (32) / iBUS (4096) из `serial` — в OPB_UART_TLM
+        text = bf_board.generate(parsed(DUMP.replace("serial 5 2 ", "serial 0 4096 115200 57600 0 115200" + chr(10) + "serial 5 2 ")), "SPL06")
+        self.assertIn("#define OPB_UART_TLM 1", text)
+        self.assertIn("#define OPB_TLM_PROTOCOL_IBUS 1", text)
+        text = bf_board.generate(parsed(DUMP.replace("serial 5 2 ", "serial 0 32 115200 57600 0 115200" + chr(10) + "serial 5 2 ")), "SPL06")
+        self.assertIn("#define OPB_UART_TLM 1", text)
+        self.assertIn("#define OPB_TLM_PROTOCOL_SMARTPORT 1", text)
 
     def test_sdcard_gyro_and_baro(self):
         # SpeedyBee F405 V4: SD по SPI3, ICM42688P, DPS310 — из config.h

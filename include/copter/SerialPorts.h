@@ -15,7 +15,8 @@
 // Команда `serial` — как у BF: `serial <id> <функции> <скорости…>`, id 0 —
 // UART1 … 7 — UART8, 20 — USB. Функции — биты BF (serialPortFunction_e).
 // Понимаем MSP (+VTX_MSP), GPS, приёмник, телеметрию ESC, SmartAudio и
-// Tramp; остальные биты (FrSky, MAVLink…) — «# пропущено». Скорости
+// Tramp, телеметрию SmartPort и iBUS (119); остальные биты (FrSky HUB,
+// MAVLink…) — «# пропущено». Скорости
 // читаются и не меняются: у приёмника скорость задаёт протокол, у GPS —
 // автоподбор, у MSP — 115200. Строка задаёт всё, что на этом UART: роль,
 // которой нет в маске, с него снимается (как у BF), поэтому строки diff
@@ -31,8 +32,9 @@ namespace copter
         MSP,
         ESC_SENSOR,
         VTX,
+        TELEMETRY,   // 119: SmartPort или iBUS (tlm_protocol), один провод — TX
     };
-    constexpr uint8_t PORT_ROLES = 5;
+    constexpr uint8_t PORT_ROLES = 6;
     constexpr uint8_t MAX_UARTS = 8;        // UART1…UART8
     constexpr uint8_t SERIAL_VCP_ID = 20;   // USB в `serial` BF
 
@@ -40,11 +42,20 @@ namespace copter
     {
         constexpr uint32_t MSP = 1u << 0;
         constexpr uint32_t GPS = 1u << 1;
+        constexpr uint32_t TELEMETRY_SMARTPORT = 1u << 5;
         constexpr uint32_t RX_SERIAL = 1u << 6;
         constexpr uint32_t ESC_SENSOR = 1u << 10;
         constexpr uint32_t VTX_SMARTAUDIO = 1u << 11;
+        constexpr uint32_t TELEMETRY_IBUS = 1u << 12;
         constexpr uint32_t VTX_TRAMP = 1u << 13;
         constexpr uint32_t VTX_MSP = 1u << 17;
+    }
+
+    // Вариант роли в `serial`: VTX как Tramp, телеметрия как iBUS.
+    namespace PortVariant
+    {
+        constexpr uint8_t TRAMP = 1;   // bool true в старых вызовах — тоже Tramp
+        constexpr uint8_t IBUS = 2;
     }
 
     struct PortRoleInfo
@@ -65,6 +76,8 @@ namespace copter
             { "телеметрия ESC", SerialFunction::ESC_SENSOR, SerialFunction::ESC_SENSOR, true, false },
             { "видеопередатчик (SmartAudio/Tramp)", SerialFunction::VTX_SMARTAUDIO,
               SerialFunction::VTX_SMARTAUDIO | SerialFunction::VTX_TRAMP, false, true },
+            { "телеметрия в пульт (SmartPort/iBUS)", SerialFunction::TELEMETRY_SMARTPORT,
+              SerialFunction::TELEMETRY_SMARTPORT | SerialFunction::TELEMETRY_IBUS, false, true },
         };
         const uint8_t i = static_cast<uint8_t>(r);
         return table[i < PORT_ROLES ? i : 0];
@@ -97,15 +110,18 @@ namespace copter
         uint8_t& operator[](PortRole r) { return uart[static_cast<uint8_t>(r)]; }
         uint8_t operator[](PortRole r) const { return uart[static_cast<uint8_t>(r)]; }
 
-        // Маска BF для UART n; tramp — бит VTX как Tramp (vtx_protocol = TRAMP).
-        uint32_t functions(uint8_t n, bool tramp) const
+        // Маска BF для UART n; variant — биты PortVariant (vtx_protocol = TRAMP,
+        // tlm_protocol = IBUS).
+        uint32_t functions(uint8_t n, uint8_t variant) const
         {
             uint32_t mask = 0;
             for (uint8_t i = 0; i < PORT_ROLES; ++i)
             {
                 if (n == 0 || uart[i] != n) continue;
                 const PortRole r = static_cast<PortRole>(i);
-                mask |= r == PortRole::VTX && tramp ? SerialFunction::VTX_TRAMP : portRoleInfo(r).function;
+                if (r == PortRole::VTX && (variant & PortVariant::TRAMP)) mask |= SerialFunction::VTX_TRAMP;
+                else if (r == PortRole::TELEMETRY && (variant & PortVariant::IBUS)) mask |= SerialFunction::TELEMETRY_IBUS;
+                else mask |= portRoleInfo(r).function;
             }
             return mask;
         }
@@ -164,10 +180,10 @@ namespace copter
     }
 
     // «serial 1 64 115200 57600 0 115200» для UART n (1…8), id 20 — USB.
-    inline void formatSerialLine(const PortMap& m, uint8_t n, bool tramp, char* out, size_t size)
+    inline void formatSerialLine(const PortMap& m, uint8_t n, uint8_t variant, char* out, size_t size)
     {
         const unsigned id = n == SERIAL_VCP_ID ? SERIAL_VCP_ID : n - 1u;
-        const unsigned long mask = n == SERIAL_VCP_ID ? SerialFunction::MSP : m.functions(n, tramp);
+        const unsigned long mask = n == SERIAL_VCP_ID ? SerialFunction::MSP : m.functions(n, variant);
         snprintf(out, size, "serial %u %lu 115200 57600 0 115200", id, mask);
     }
 
@@ -175,6 +191,7 @@ namespace copter
     {
         uint8_t uart = 0;       // 1…8, SERIAL_VCP_ID — USB
         uint32_t ignored = 0;   // биты BF, которых у нас нет
+        int8_t ibus = -1;       // телеметрия в строке: 1 — iBUS, 0 — SmartPort, −1 — её нет
     };
 
     // Разбор аргументов `serial` (без слова serial) в карту m. Ошибка —
@@ -209,6 +226,12 @@ namespace copter
             return false;
         }
         const uint8_t n = static_cast<uint8_t>(id + 1);
+        const uint32_t tlm = static_cast<uint32_t>(mask) & portRoleInfo(PortRole::TELEMETRY).accepts;
+        if (tlm == portRoleInfo(PortRole::TELEMETRY).accepts)
+        {
+            snprintf(error, size, "UART%ld: SmartPort и iBUS сразу — выберите одну телеметрию", id + 1);
+            return false;
+        }
         PortMap next = m;
         uint32_t known = 0;
         for (uint8_t i = 0; i < PORT_ROLES; ++i)
@@ -222,6 +245,7 @@ namespace copter
         m = next;
         out.uart = n;
         out.ignored = static_cast<uint32_t>(mask) & ~known;
+        if (tlm) out.ibus = tlm == SerialFunction::TELEMETRY_IBUS ? 1 : 0;
         return true;
     }
 }

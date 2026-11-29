@@ -35,9 +35,11 @@ import time
 SERIAL_FUNCTIONS = {
     "MSP": 1,
     "GPS": 2,
+    "TLM_SMARTPORT": 32,
     "RX": 64,
     "ESC_SENSOR": 1024,
     "VTX_SMARTAUDIO": 2048,
+    "TLM_IBUS": 4096,
     "VTX_TRAMP": 8192,
     "VTX_MSP": 131072,
 }
@@ -447,6 +449,8 @@ def generate(board, baro=None, source_note=""):
     roles.setdefault("RX", 2)
     vtx = roles.get("VTX_SMARTAUDIO") or roles.get("VTX_TRAMP") or 0
     vtx_kind = "SMARTAUDIO" if roles.get("VTX_SMARTAUDIO") else "TRAMP" if roles.get("VTX_TRAMP") else "NONE"
+    tlm = roles.get("TLM_SMARTPORT") or roles.get("TLM_IBUS") or 0
+    tlm_kind = "IBUS" if roles.get("TLM_IBUS") and not roles.get("TLM_SMARTPORT") else "SMARTPORT"
     i2c_bus = board.baro_i2c or board.mag_i2c or next(iter(sorted({b for b, _ in board.i2c})), 0)
 
     out = []
@@ -486,6 +490,8 @@ def generate(board, baro=None, source_note=""):
     w("#define OPB_UART_ESC_SENSOR {}".format(roles.get("ESC_SENSOR", 0)))
     w("#define OPB_UART_VTX {}".format(vtx))
     w("#define OPB_VTX_PROTOCOL_{} 1".format(vtx_kind))
+    w("#define OPB_UART_TLM {}".format(tlm))
+    w("#define OPB_TLM_PROTOCOL_{} 1".format(tlm_kind))
     w("")
     w("// SPI1…SPI3: SCK, MISO (SDI), MOSI (SDO).")
     for n in range(1, SPIS + 1):
