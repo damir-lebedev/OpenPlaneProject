@@ -10,6 +10,7 @@
 #include "rc/IBusParser.h"
 #include "rc/RcChannelState.h"
 #include "rc/RcInput.h"
+#include "rc/RxLine.h"
 #include "rc/SbusParser.h"
 #include "rc/SpektrumParser.h"
 
@@ -69,38 +70,57 @@ public:
 
     void begin()
     {
+        // 117: полярность — родная для протокола, serialrx_inverted — наоборот (rc/RxLine.h)
+        const UartFormat format = rc::rxFormat(protocol, lineInverted);
+        const bool halfOk = serial.setHalfDuplex(lineHalfDuplex);
         switch (protocol)
         {
             case Config::RxProtocol::SBUS:
-                portReady = serial.begin(Config::SBUS_BAUDRATE, UartFormat::SBUS_8E2_INVERTED);
+                portReady = serial.begin(Config::SBUS_BAUDRATE, format);
                 break;
             case Config::RxProtocol::CRSF:
-                portReady = serial.begin(Config::CRSF_BAUDRATE, UartFormat::STANDARD_8N1);
+                portReady = serial.begin(Config::CRSF_BAUDRATE, format);
                 break;
             case Config::RxProtocol::GHST:
-                portReady = serial.begin(Config::GHST_BAUDRATE, UartFormat::STANDARD_8N1);
+                portReady = serial.begin(Config::GHST_BAUDRATE, format);
                 break;
             case Config::RxProtocol::FPORT:
-                portReady = serial.begin(Config::FPORT_BAUDRATE, UartFormat::INVERTED_8N1);
+                portReady = serial.begin(Config::FPORT_BAUDRATE, format);
                 break;
             case Config::RxProtocol::SPEK1024:
             case Config::RxProtocol::SPEK2048:
                 spektrum.setResolution(protocol == Config::RxProtocol::SPEK2048);
-                portReady = serial.begin(Config::SPEKTRUM_BAUDRATE, UartFormat::STANDARD_8N1);
+                portReady = serial.begin(Config::SPEKTRUM_BAUDRATE, format);
                 break;
             default:
-                portReady = serial.begin(Config::IBUS_BAUDRATE, UartFormat::STANDARD_8N1);
+                portReady = serial.begin(Config::IBUS_BAUDRATE, format);
                 break;
         }
+        portReady = portReady && halfOk;
+        fportPollPending = false;
 
         lastFrameTime = micros();
     }
 
     // Другой протокол без перезагрузки: порт открывается заново, до
     // первого кадра нового формата связь — «потеряна».
+    // 117: serialrx_inverted / serialrx_halfduplex. До begin() или setProtocol().
+    void setLine(bool inverted, bool halfDuplex)
+    {
+        if (inverted == lineInverted && halfDuplex == lineHalfDuplex) return;
+        lineInverted = inverted;
+        lineHalfDuplex = halfDuplex;
+        lineChanged = true;
+    }
+
+    bool isLineInverted() const { return lineInverted; }
+    bool isLineHalfDuplex() const { return lineHalfDuplex; }
+
     void setProtocol(Config::RxProtocol rxProtocol)
     {
-        if (rxProtocol == protocol && portReady) return;
+        const bool changed = lineChanged;
+        lineChanged = false;
+        if (rxProtocol == protocol && portReady && !changed) return;
         protocol = rxProtocol;
         receivedAnyFrame = false;
         failsafeReported = false;
@@ -137,6 +157,11 @@ public:
                     break;
                 case Config::RxProtocol::FPORT:
                     if (fport.feed(value)) accept(fport.values(), fport.failsafe());
+                    if (fport.takeTelemetryRequest())
+                    {
+                        fportPollPending = true;
+                        fportPollUs = micros();
+                    }
                     break;
                 case Config::RxProtocol::SPEK1024:
                 case Config::RxProtocol::SPEK2048:
@@ -150,6 +175,22 @@ public:
     }
 
     // Кадр MSP с пульта (CRSF 0x7A/0x7C) — CrsfParser::takeMsp; 0 — нет.
+    // 117 · Телеметрия FPort: приёмник спросил — ответ не раньше 0.5 мс (он
+    // ещё переключает линию на приём) и не позже 3 мс (окно закрыто). true —
+    // один раз, пора писать ответ в порт приёмника.
+    static constexpr uint32_t FPORT_REPLY_MIN_US = 500;
+    static constexpr uint32_t FPORT_REPLY_MAX_US = 3000;
+
+    bool fportReplyDue(uint32_t nowUs)
+    {
+        if (!fportPollPending) return false;
+        const uint32_t waited = nowUs - fportPollUs;
+        if (waited < FPORT_REPLY_MIN_US) return false;
+        fportPollPending = false;
+        if (waited > FPORT_REPLY_MAX_US) return false;
+        return true;
+    }
+
     uint8_t takeMsp(uint8_t* out)
     {
         return protocol == Config::RxProtocol::CRSF ? crsf.takeMsp(out) : 0;
@@ -250,6 +291,11 @@ private:
     uint32_t goodFrames = 0;
     uint8_t throttleChannel = Channels::THROTTLE;
     bool spektrumAetr = true;
+    bool lineInverted = false;
+    bool lineHalfDuplex = false;
+    bool lineChanged = false;
+    bool fportPollPending = false;
+    uint32_t fportPollUs = 0;
 
     void acceptSpektrum()
     {

@@ -308,6 +308,29 @@ namespace copter
             return frame(id, v, out);
         }
 
+        // 117 · FPort: приёмник спросил телеметрию (кадр 0x01) — ответ тем же
+        // проводом, что и каналы: [0x08][0x81] + кадр SmartPort (0x10, id,
+        // значение) + CRC от длины до данных; без разделителей 0x7E, 0x7E и
+        // 0x7D внутри — парой 0x7D, байт ^ 0x20. Датчики — те же, по кругу.
+        static constexpr uint8_t FPORT_MAX_FRAME = 20;   // 10 байт, каждый может удвоиться
+
+        uint8_t fportReply(const RxTelemetryData& d, uint8_t* out)
+        {
+            uint16_t id;
+            uint32_t v;
+            if (!next(d, id, v)) return 0;
+            return fportFrame(id, v, out);
+        }
+
+        static uint8_t fportFrame(uint16_t id, uint32_t value, uint8_t* out)
+        {
+            uint8_t raw[10] = { 0x08, 0x81, sport::DATA_FRAME, static_cast<uint8_t>(id), static_cast<uint8_t>(id >> 8),
+                                static_cast<uint8_t>(value), static_cast<uint8_t>(value >> 8),
+                                static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 24), 0 };
+            raw[9] = sport::crc(raw, 9);
+            return stuff(raw, 10, out);
+        }
+
         // Кадр значения (с CRC и подменой байтов) в out — длина.
         static uint8_t frame(uint16_t id, uint32_t value, uint8_t* out)
         {
@@ -315,9 +338,16 @@ namespace copter
                                static_cast<uint8_t>(value), static_cast<uint8_t>(value >> 8),
                                static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 24), 0 };
             raw[7] = sport::crc(raw, 7);
+            return stuff(raw, 8, out);
+        }
+
+    private:
+        static uint8_t stuff(const uint8_t* raw, uint8_t length, uint8_t* out)
+        {
             uint8_t n = 0;
-            for (uint8_t b : raw)
+            for (uint8_t i = 0; i < length; ++i)
             {
+                const uint8_t b = raw[i];
                 if (b == sport::START || b == sport::STUFF)
                 {
                     out[n++] = sport::STUFF;
@@ -328,7 +358,6 @@ namespace copter
             return n;
         }
 
-    private:
         enum Item : uint8_t
         {
             I_VFAS, I_CURR, I_FUEL, I_A4, I_ALT, I_VARIO, I_HEADING, I_T1, I_T2,

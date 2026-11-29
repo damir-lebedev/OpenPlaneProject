@@ -15,8 +15,9 @@
 //         (переносы складываются обратно в младший байт).
 // Кадр каналов (тип 0x00): 22 байта — 16 каналов по 11 бит, как в SBUS
 // (Packed11), флаги (бит 2 — кадр потерян, бит 3 — failsafe) и RSSI, %.
-// Кадр 0x01 — запрос телеметрии от приёмника: отвечает полётник
-// (ответ — пункт 120 SmartPort, здесь кадр пропускается).
+// Кадр 0x01 (длина 8) — запрос телеметрии от приёмника: первичный байт
+// 0x00 (пусто) или 0x10 (данные) — приёмник ждёт ответ полётника в своё
+// окно (117: copter/RxTelemetry.h, fportReply); 0x30–0x32 — MSP (пока нет).
 // Соседние кадры могут делить разделитель или идти с двумя подряд.
 // ============================================================
 
@@ -30,6 +31,8 @@ public:
     static constexpr uint8_t CONTROL_LENGTH = 0x19;
     static constexpr uint8_t FLAG_FRAME_LOST = 0x04;
     static constexpr uint8_t FLAG_FAILSAFE = 0x08;
+    static constexpr uint8_t TYPE_TELEMETRY_REQUEST = 0x01;
+    static constexpr uint8_t REQUEST_LENGTH = 0x08;
     static constexpr uint8_t MAX_FRAME = 32;             // длина + 25 + CRC с запасом
 
     FportParser()
@@ -73,6 +76,14 @@ public:
     int16_t linkQuality() const { return seen ? rssi : -1; }
     uint32_t badFrames() const { return bad; }
 
+    // Приёмник спросил телеметрию (с последнего вызова).
+    bool takeTelemetryRequest()
+    {
+        const bool r = polled;
+        polled = false;
+        return r;
+    }
+
     // CRC FPort: 0xFF − сумма с переносом.
     static uint8_t crc(const uint8_t* data, uint8_t size)
     {
@@ -96,6 +107,7 @@ private:
     uint8_t flags = 0;
     uint8_t rssi = 0;
     bool seen = false;
+    bool polled = false;
     uint32_t bad = 0;
 
     bool decode()
@@ -108,6 +120,11 @@ private:
             return false;
         }
 
+        if (frame[1] == TYPE_TELEMETRY_REQUEST && length == REQUEST_LENGTH)
+        {
+            polled = frame[2] == 0x00 || frame[2] == 0x10;
+            return false;
+        }
         if (frame[1] != TYPE_CONTROL || length != CONTROL_LENGTH) return false;
 
         Packed11::unpack(frame + 2, channels);

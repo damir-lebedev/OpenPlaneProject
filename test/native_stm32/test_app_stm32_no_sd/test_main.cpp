@@ -133,6 +133,46 @@ void test_stm32_uart_rebinds_to_other_pins_and_can_be_off()
     TEST_ASSERT_EQUAL(0, static_cast<int>(port.write(0x55)));
 }
 
+// 117 · Полудуплекс (FPort одним проводом): Uart на ножке TX, инверсия самим
+// USART (H743), ножка внешнего инвертора — выключена. После write() приём
+// молчит, пока ответ не ушёл (ядро иначе ждало бы flush в read()).
+void test_stm32_uart_half_duplex_line_mutes_rx_while_sending()
+{
+    Stm32UartPort port(220, 221);
+    port.setInverterPin(5);
+    fake::gpio().level[5] = HIGH;
+    TEST_ASSERT_TRUE(port.setHalfDuplex(true));
+    TEST_ASSERT_TRUE(port.begin(Config::FPORT_BAUDRATE, UartFormat::INVERTED_8N1));
+    TEST_ASSERT_NULL(fake::uartByRx(220));
+    Uart& one = *fake::uartByRx(221);
+    TEST_ASSERT_TRUE(one.isHalfDuplex());
+    TEST_ASSERT_TRUE(one.isRxInverted());
+    TEST_ASSERT_TRUE(one.isTxInverted());
+    TEST_ASSERT_EQUAL(LOW, fake::gpio().level[5]);
+    TEST_ASSERT_TRUE(port.linePlan().internalInvert);
+
+    one.pushRx(std::string("\x7E\x19", 2));
+    TEST_ASSERT_EQUAL(2, port.available());
+    const uint8_t reply[10] = { 0x08, 0x81, 0x10, 0x10, 0x02, 0x90, 0x06, 0, 0, 0 };
+    port.write(reply, sizeof(reply));
+    TEST_ASSERT_EQUAL(0, port.available());   // 10 байт при 115200 — ~0.9 мс
+    TEST_ASSERT_EQUAL(-1, port.read());
+    const unsigned rxOn = one.halfDuplexRxCount();
+    fake::advanceUs(1500);
+    TEST_ASSERT_EQUAL(2, port.available());
+    TEST_ASSERT_EQUAL(rxOn + 1, one.halfDuplexRxCount());
+
+    // обратно на два провода и прямую линию: объект Uart новый, без инверсии
+    TEST_ASSERT_TRUE(port.setHalfDuplex(false));
+    TEST_ASSERT_TRUE(port.begin(Config::CRSF_BAUDRATE, UartFormat::STANDARD_8N1));
+    Uart& two = *fake::uartByRx(220);
+    TEST_ASSERT_FALSE(two.isHalfDuplex());
+    TEST_ASSERT_FALSE(two.isRxInverted());
+
+    Stm32UartPort noTx(222, -1);
+    TEST_ASSERT_FALSE(noTx.setHalfDuplex(true));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -141,5 +181,6 @@ int main()
     RUN_TEST(test_pulse_self_test_and_motor_signal_on_stm32);
     RUN_TEST(test_stm32_uart_opens_sbus_with_rx_inversion);
     RUN_TEST(test_stm32_uart_rebinds_to_other_pins_and_can_be_off);
+    RUN_TEST(test_stm32_uart_half_duplex_line_mutes_rx_while_sending);
     return UNITY_END();
 }

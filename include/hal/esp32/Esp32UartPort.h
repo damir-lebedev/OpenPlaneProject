@@ -29,6 +29,7 @@ public:
     {
         if (format == UartFormat::SBUS_8E2_INVERTED) serial.begin(baud, SERIAL_8E2, rx, tx, true);
         else if (format == UartFormat::INVERTED_8N1) serial.begin(baud, SERIAL_8N1, rx, tx, true);
+        else if (format == UartFormat::SBUS_8E2) serial.begin(baud, SERIAL_8E2, rx, tx, false);
         else serial.begin(baud, SERIAL_8N1, rx, tx);
         return true;
     }

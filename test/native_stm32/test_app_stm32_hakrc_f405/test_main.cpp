@@ -82,6 +82,22 @@ void test_boot_finds_mpu6000_and_flash()
     TEST_ASSERT_TRUE_MESSAGE(contains(log, "BlackBox: ждёт ARM"), log.c_str());
     TEST_ASSERT_FALSE(baroSensor.isAvailable());   // на плате барометра нет
     TEST_ASSERT_FALSE_MESSAGE(contains(log, "ОШИБКА"), log.c_str());
+
+    // 117: инвертор входа UART1 (PB4) — по полярности протокола; F405 сам не инвертирует
+    copterParams.setValue(copter::PARAM_SERIALRX_PROVIDER, 0, static_cast<float>(Config::RxProtocol::SBUS));
+    applySettings();
+    TEST_ASSERT_EQUAL(HIGH, fake::gpio().level[PB4]);
+    TEST_ASSERT_TRUE(board.rcLinePlan().inverterPinOn);
+    TEST_ASSERT_FALSE(board.rcLinePlan().internalInvert);
+    TEST_ASSERT_FALSE(fake::uartByRx(PB7)->isRxInverted());
+    // неинвертированный SBUS с приёмника — инвертор выключен
+    copterParams.setValue(copter::PARAM_SERIALRX_INVERTED, 0, 1.0f);
+    applySettings();
+    TEST_ASSERT_EQUAL(LOW, fake::gpio().level[PB4]);
+    TEST_ASSERT_TRUE(rcReceiver.isPortReady());
+    copterParams.setValue(copter::PARAM_SERIALRX_INVERTED, 0, 0.0f);
+    copterParams.setValue(copter::PARAM_SERIALRX_PROVIDER, 0, static_cast<float>(Config::RX_PROTOCOL));
+    applySettings();
 }
 
 void test_arm_spins_motors_and_flight_goes_to_flash()

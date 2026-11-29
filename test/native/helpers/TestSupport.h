@@ -223,6 +223,15 @@ public:
 
     UartFormat format = UartFormat::STANDARD_8N1;
     bool supportsSbus = true;
+    bool supportsHalfDuplex = true;
+    bool halfDuplex = false;
+
+    bool setHalfDuplex(bool on) override
+    {
+        if (on && !supportsHalfDuplex) return false;
+        halfDuplex = on;
+        return true;
+    }
 
     void begin(uint32_t baudRate) override
     {

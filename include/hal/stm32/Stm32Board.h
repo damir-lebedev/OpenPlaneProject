@@ -81,6 +81,9 @@ public:
     II2CBus& externalI2c() override { return hasExternalBus() ? static_cast<II2CBus&>(externalBus) : i2cBus; }
 
     IUartPort& rcUart() override { return rcPort; }
+    // 117: внешний инвертор входа RX у UART приёмника (F405) и чем открыта линия.
+    void setRcInverterPin(int16_t pin) { rcPort.setInverterPin(pin); }
+    const rc::RxLinePlan& rcLinePlan() const { return rcPort.linePlan(); }
     IUartPort& gpsUart() override { return gpsPort; }
     IUartPort* telemetryUart() override { return &telemetryPort; }
 

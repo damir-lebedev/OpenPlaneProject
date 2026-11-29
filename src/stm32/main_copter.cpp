@@ -426,6 +426,8 @@ static void applySettings()
     rxInput.configure(copterParams.rc(), static_cast<uint16_t>(copterParams.value(copter::PARAM_RX_MIN_USEC)),
                       static_cast<uint16_t>(copterParams.value(copter::PARAM_RX_MAX_USEC)));
     rcReceiver.setThrottleChannel(rxInput.throttleChannel());
+    rcReceiver.setLine(copterParams.value(copter::PARAM_SERIALRX_INVERTED) > 0.5f,
+                       copterParams.value(copter::PARAM_SERIALRX_HALFDUPLEX) > 0.5f);
     rcReceiver.setProtocol(static_cast<Config::RxProtocol>(static_cast<uint8_t>(copterParams.value(copter::PARAM_SERIALRX_PROVIDER))));
     rssi.configure(copterParams.rssiConfig());
     copterBuild = copterParams.buildSpec();
@@ -697,12 +699,14 @@ static void updateRxTelemetryData()
 
 static void serviceRxTelemetry()
 {
-    if (!tlmPort.isOpen()) return;
+    const bool fport = rcReceiver.getProtocol() == Config::RxProtocol::FPORT;
+    if (!tlmPort.isOpen() && !fport) return;
     if (millis() - lastTlmDataMs >= 50)
     {
         lastTlmDataMs = millis();
         updateRxTelemetryData();
     }
+    if (!tlmPort.isOpen()) return;
     tlmPort.service(micros());
     int c;
     uint8_t out[copter::SmartPortTelemetry::MAX_FRAME];
@@ -713,6 +717,15 @@ static void serviceRxTelemetry()
                                                                    : smartPortTelemetry.feed(b, tlmData, out);
         if (n) tlmPort.send(out, n, micros());
     }
+}
+
+// 117: FPort спросил телеметрию — ответ тем же проводом через ~1 мс (окно 0.5–3 мс).
+static void replyFport()
+{
+    if (!rcReceiver.fportReplyDue(micros())) return;
+    uint8_t out[copter::SmartPortTelemetry::FPORT_MAX_FRAME];
+    const uint8_t n = smartPortTelemetry.fportReply(tlmData, out);
+    if (n) board.rcUart().write(out, n);
 }
 
 // MSP с пульта (CRSF 0x7A/0x7C): собрать запрос, ответить через CopterMsp.
@@ -1293,6 +1306,7 @@ static void flightTask(void*)
             t = lap(TASK_BATTERY, t);
         }
         rcReceiver.update();
+        replyFport();
         pollCrsfMsp();
         copter::CopterRc rc = readRc();
         rssi.update(rcReceiver.getState().data(), Config::RC_CHANNELS, rcReceiver.getRssiDbm(), rcReceiver.getGoodFrameCount(),
@@ -1496,6 +1510,14 @@ static void setupPorts()
     pins(copter::PortRole::GPS, gpsPins);
     pins(copter::PortRole::MSP, msp);
     board.rebindUarts(rc, gpsPins, msp);
+    // 117: внешние инверторы F405 — выключены, кроме входа приёмника (его ведёт порт по serialrx_inverted)
+    for (uint8_t n = 1; n < 9; ++n)
+    {
+        if (Config::PORT_UART_INVERTER[n] < 0 || n == m[copter::PortRole::RX]) continue;
+        pinMode(static_cast<pin_size_t>(Config::PORT_UART_INVERTER[n]), OUTPUT);
+        digitalWrite(static_cast<pin_size_t>(Config::PORT_UART_INVERTER[n]), LOW);
+    }
+    board.setRcInverterPin(m[copter::PortRole::RX] ? Config::PORT_UART_INVERTER[m[copter::PortRole::RX]] : -1);
     const uint8_t vtxUart = m[copter::PortRole::VTX];
     vtxPort.rebind(vtxUart ? Config::PORT_UART_TX[vtxUart] : -1);
     gpsPortOn = gpsPins[0] >= 0;
@@ -1948,7 +1970,11 @@ void setup()
     updatePinio(true);
     char mapText[copter::RcConfig::MAPPABLE + 1];
     copterParams.rc().formatMap(mapText, sizeof(mapText));
-    Serial.printf("Приёмник %s%s, каналы %s. Режимы на тумблерах (%s):", rcReceiver.getProtocolName(),
+    if (board.rcLinePlan().invertIgnored)
+        Serial.println("Приёмник: у F405 нет инверсии в UART и управляемого инвертора на этом входе — "
+                       "нужна площадка SBUS платы (с инвертором) или неинвертированный выход приёмника и serialrx_inverted = ON.");
+    Serial.printf("Приёмник %s%s%s, каналы %s. Режимы на тумблерах (%s):", rcReceiver.getProtocolName(),
+                  rcReceiver.isLineHalfDuplex() ? " (один провод, TX)" : "",
                   rcReceiver.isPortReady() ? "" : " (UART не умеет этот формат — связи не будет)", mapText,
                   copterParams.rc().anyAux() ? "aux из CLI" : "умолчание прошивки");
     const copter::AuxRange* aux = copterParams.rc().effectiveAux();

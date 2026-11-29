@@ -21,6 +21,7 @@ enum class UartFormat : uint8_t
     STANDARD_8N1,
     SBUS_8E2_INVERTED,
     INVERTED_8N1,
+    SBUS_8E2,   // 117: SBUS с неинвертированной площадки приёмника (serialrx_inverted = ON)
 };
 
 class IUartPort
@@ -37,6 +38,10 @@ public:
         begin(baud);
         return true;
     }
+
+    // 117 · Полудуплекс: один провод на ножке TX в обе стороны (FPort,
+    // serialrx_halfduplex). До begin(); false — порт так не умеет.
+    virtual bool setHalfDuplex(bool on) { return !on; }
 
     virtual int available() = 0;
     virtual int read() = 0;

@@ -4521,6 +4521,41 @@ void test_ibus_telemetry_answers_poll()
     TEST_ASSERT_EQUAL_UINT8(11, late.sensorCount());
 }
 
+// 117 · Ответ FPort: [0x08][0x81][0x10][id][значение][CRC], без 0x7E по краям,
+// 0x7E/0x7D внутри — парой; сумма от длины до CRC — 0xFF; датчики по кругу.
+void test_fport_telemetry_reply_frame()
+{
+    uint8_t out[SmartPortTelemetry::FPORT_MAX_FRAME];
+    uint8_t n = SmartPortTelemetry::fportFrame(sport::VFAS, 1680, out);
+    TEST_ASSERT_EQUAL_UINT8(10, n);
+    TEST_ASSERT_EQUAL_UINT8(0x08, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x81, out[1]);
+    TEST_ASSERT_EQUAL_UINT8(0x10, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(sport::VFAS), out[3]);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(sport::VFAS >> 8), out[4]);
+    TEST_ASSERT_EQUAL_UINT8(1680 & 0xFF, out[5]);
+    TEST_ASSERT_EQUAL_UINT8(1680 >> 8, out[6]);
+    TEST_ASSERT_EQUAL_UINT8(0, sport::crc(out, 10));   // сумма вместе с CRC — 0xFF
+    for (uint8_t i = 0; i < n; ++i) TEST_ASSERT_TRUE(out[i] != 0x7E);
+
+    n = SmartPortTelemetry::fportFrame(sport::VFAS, 0x7E7D, out);
+    TEST_ASSERT_TRUE(n >= 12);
+    TEST_ASSERT_EQUAL_UINT8(0x7D, out[5]);
+    TEST_ASSERT_EQUAL_UINT8(0x5D, out[6]);
+    TEST_ASSERT_EQUAL_UINT8(0x7D, out[7]);
+    TEST_ASSERT_EQUAL_UINT8(0x5E, out[8]);
+
+    RxTelemetryData d;
+    d.volts = 16.8f;
+    d.amps = 3.4f;
+    SmartPortTelemetry t;
+    n = t.fportReply(d, out);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(sport::VFAS), out[3]);
+    n = t.fportReply(d, out);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(sport::CURR), out[3]);
+    TEST_ASSERT_EQUAL_UINT8(34, out[5]);
+}
+
 // 119 · SmartPort: отвечаем только на номер 0x1B, значения по кругу, CRC и подмена 0x7E/0x7D.
 void test_smartport_telemetry_answers_poll()
 {
@@ -12225,6 +12260,7 @@ int main()
     RUN_TEST(test_cli_aux_map_rxrange_and_diff);
     RUN_TEST(test_ibus_telemetry_answers_poll);
     RUN_TEST(test_smartport_telemetry_answers_poll);
+    RUN_TEST(test_fport_telemetry_reply_frame);
     RUN_TEST(test_cli_serial_ports_like_betaflight);
     RUN_TEST(test_rxfail_table_like_betaflight);
     RUN_TEST(test_rx_input_rxfail_values);

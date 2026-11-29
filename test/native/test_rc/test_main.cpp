@@ -888,6 +888,107 @@ void test_fport_bad_crc_telemetry_request_and_shared_delimiters()
     TEST_ASSERT_EQUAL_UINT16(1752, receiver.getState().get(Channels::ELEVATOR));
 }
 
+// 117 · Линия приёмника: родная полярность протокола, serialrx_inverted —
+// наоборот; чем инвертировать — UART сам, ножка инвертора F405 или никак.
+void test_rx_line_format_follows_protocol_and_inverted_setting()
+{
+    using P = Config::RxProtocol;
+    TEST_ASSERT_TRUE(rc::rxFormat(P::SBUS, false) == UartFormat::SBUS_8E2_INVERTED);
+    TEST_ASSERT_TRUE(rc::rxFormat(P::SBUS, true) == UartFormat::SBUS_8E2);
+    TEST_ASSERT_TRUE(rc::rxFormat(P::FPORT, false) == UartFormat::INVERTED_8N1);
+    TEST_ASSERT_TRUE(rc::rxFormat(P::FPORT, true) == UartFormat::STANDARD_8N1);
+    TEST_ASSERT_TRUE(rc::rxFormat(P::CRSF, false) == UartFormat::STANDARD_8N1);
+    TEST_ASSERT_TRUE(rc::rxFormat(P::CRSF, true) == UartFormat::INVERTED_8N1);
+    TEST_ASSERT_TRUE(rc::rxFormat(P::IBUS, false) == UartFormat::STANDARD_8N1);
+
+    // H743: сам UART
+    rc::RxLinePlan h7 = rc::planRxLine(true, true, true, false);
+    TEST_ASSERT_TRUE(h7.internalInvert);
+    TEST_ASSERT_FALSE(h7.inverterPinOn);
+    TEST_ASSERT_FALSE(h7.invertIgnored);
+    // F405 с ножкой инвертора: только на вход RX, полудуплекс — нечем
+    rc::RxLinePlan f4 = rc::planRxLine(true, false, false, true);
+    TEST_ASSERT_TRUE(f4.inverterPinOn);
+    TEST_ASSERT_FALSE(f4.internalInvert);
+    rc::RxLinePlan f4half = rc::planRxLine(true, true, false, true);
+    TEST_ASSERT_FALSE(f4half.inverterPinOn);
+    TEST_ASSERT_TRUE(f4half.invertIgnored);
+    // F405 без ножки — как есть (площадка SBUS с постоянным инвертором), с подсказкой
+    TEST_ASSERT_TRUE(rc::planRxLine(true, false, false, false).invertIgnored);
+    // прямая линия — ничего не включается
+    rc::RxLinePlan plain = rc::planRxLine(false, false, false, true);
+    TEST_ASSERT_FALSE(plain.inverterPinOn || plain.internalInvert || plain.invertIgnored);
+}
+
+void test_receiver_applies_inverted_and_half_duplex_line()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SBUS);
+    receiver.begin();
+    TEST_ASSERT_TRUE(uart.format == UartFormat::SBUS_8E2_INVERTED);
+    TEST_ASSERT_FALSE(uart.halfDuplex);
+
+    // неинвертированный SBUS: тот же протокол — порт открывается заново
+    const unsigned before = uart.beginCalls;
+    receiver.setLine(true, false);
+    receiver.setProtocol(Config::RxProtocol::SBUS);
+    TEST_ASSERT_EQUAL_UINT(before + 1, uart.beginCalls);
+    TEST_ASSERT_TRUE(uart.format == UartFormat::SBUS_8E2);
+    TEST_ASSERT_EQUAL_UINT32(100000, uart.baud);
+    receiver.setProtocol(Config::RxProtocol::SBUS);   // ничего не менялось — не трогаем
+    TEST_ASSERT_EQUAL_UINT(before + 1, uart.beginCalls);
+
+    // FPort одним проводом
+    receiver.setLine(false, true);
+    receiver.setProtocol(Config::RxProtocol::FPORT);
+    TEST_ASSERT_TRUE(uart.halfDuplex);
+    TEST_ASSERT_TRUE(uart.format == UartFormat::INVERTED_8N1);
+    TEST_ASSERT_TRUE(receiver.isPortReady());
+    TEST_ASSERT_TRUE(receiver.isLineHalfDuplex());
+
+    // порт без полудуплекса — честно «не готов»
+    FakeUart noHalf;
+    noHalf.supportsHalfDuplex = false;
+    RcReceiver r2(noHalf, Config::RxProtocol::CRSF);
+    r2.setLine(false, true);
+    r2.begin();
+    TEST_ASSERT_FALSE(r2.isPortReady());
+}
+
+// 117 · Запрос телеметрии FPort (кадр 0x01): ответ — не раньше 0.5 мс и не позже 3 мс.
+void test_fport_telemetry_request_opens_reply_window()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::FPORT);
+    receiver.begin();
+    const std::string poll = fportFrame(FportParser::TYPE_TELEMETRY_REQUEST, std::string("\x10\x00\x00\x00\x00\x00\x00", 7));
+    uart.push(poll);
+    receiver.update();
+    TEST_ASSERT_FALSE(receiver.fportReplyDue(micros()));   // рано: приёмник ещё не слушает
+    fake::advanceUs(600);
+    TEST_ASSERT_TRUE(receiver.fportReplyDue(micros()));
+    TEST_ASSERT_FALSE(receiver.fportReplyDue(micros()));   // один раз
+
+    // опоздали — окно закрыто, не отвечаем
+    uart.push(poll);
+    receiver.update();
+    fake::advanceUs(3500);
+    TEST_ASSERT_FALSE(receiver.fportReplyDue(micros()));
+
+    // запрос MSP (0x30) и битый запрос — не телеметрия
+    uart.push(fportFrame(FportParser::TYPE_TELEMETRY_REQUEST, std::string("\x30\x00\x00\x00\x00\x00\x00", 7)));
+    uart.push(fportFrame(FportParser::TYPE_TELEMETRY_REQUEST, std::string("\x00\x00\x00\x00\x00\x00\x00", 7), true));
+    receiver.update();
+    fake::advanceUs(1000);
+    TEST_ASSERT_FALSE(receiver.fportReplyDue(micros()));
+
+    // пустой опрос (0x00) — тоже ждёт ответ
+    uart.push(fportFrame(FportParser::TYPE_TELEMETRY_REQUEST, std::string(7, '\0')));
+    receiver.update();
+    fake::advanceUs(1000);
+    TEST_ASSERT_TRUE(receiver.fportReplyDue(micros()));
+}
+
 void test_fport_frame_split_across_reads_is_assembled()
 {
     FakeUart uart;
@@ -1106,6 +1207,9 @@ int main()
     RUN_TEST(test_fport_failsafe_flag_means_link_lost);
     RUN_TEST(test_fport_bad_crc_telemetry_request_and_shared_delimiters);
     RUN_TEST(test_fport_frame_split_across_reads_is_assembled);
+    RUN_TEST(test_rx_line_format_follows_protocol_and_inverted_setting);
+    RUN_TEST(test_receiver_applies_inverted_and_half_duplex_line);
+    RUN_TEST(test_fport_telemetry_request_opens_reply_window);
     RUN_TEST(test_spektrum_opens_uart_8n1_at_115200);
     RUN_TEST(test_spektrum_2048_waits_for_second_frame_then_updates_all_channels);
     RUN_TEST(test_spektrum_1024_uses_ten_bit_values);
