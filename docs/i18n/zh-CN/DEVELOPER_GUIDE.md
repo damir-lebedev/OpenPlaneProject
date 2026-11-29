@@ -187,7 +187,8 @@ src/stm32/main.cpp  — STM32H743 固件（FreeRTOS 任务、MAVLink）
 | `MotorReverse.h` | 通过 `Feature::MOTOR_REVERSE` 反转电机——只在 DISARM 时；改变方向后 `REVERSE_SETTLE_MS` 内拒绝 ARM |
 | `ArmingManager.h` | 用 SwA 拨杆 ARM（油门在底时 OFF→ON 的切换 + 该模式所需的传感器检查），DISARM 立即生效 |
 | `FlightOutputState.h` | 期望的 PWM：`aileronLeft`、`aileronRight`、`elevator`、`rudder`、`throttle`（任一方向的 0..100%）、`motorReverse`、`escPulsesOff`（电机提示）、`aux1`（载荷）、`aux2`（相机） |
-| `Beeper.h` | 蜂鸣器：由 `BEEPER` 功能触发，或在地面时“模型丢失” |
+| `Beeper.h` | 蜂鸣器：由 `BEEPER` 功能触发，或在地面时“模型丢失”；测试 `beep test`（响三声，仅 DISARM 时） |
+| `BatteryMonitor.h` | B1 电池：电压（板上分压比 × `BATT_VOLT_TRIM`）、电流（`BATT_AMPS_PER_VOLT`，零点 `BATT_AMPS_OFFSET_V`）、mAh；实时帧中为 `vb`/`vbu`/`cv`/`ia`/`mah` |
 | `LightController.h` | 灯光（LIGHT 输出，PWM 0..255）：模式 `LIGHT_MODE`、功能 `LIGHTS`、信号丢失时频闪、“找到我”、检查 `light test` |
 | `PyroController.h` | 点火器（PYRO 输出，开关管）：按住 `PYRO` 开关 `PYRO_HOLD_MS` 后输出 `PYRO_PULSE_MS` 脉冲、失联时（`PYRO_FAILSAFE_MS`）、测试 `pyro test`、解锁 `pyro reset`；事件写入控制台和黑匣子 |
 | `GroundCalibration.h` | 飞机地面校准：开关手势，第 1 步——水平基准（抬尾），第 2 步——停机姿态；通过 `ImuSensor::setGroundCalibration()` 保存 |

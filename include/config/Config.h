@@ -1353,6 +1353,15 @@ namespace Config
     // "где я" (самолёт упал в траву). Feature::BEEPER — пищит сразу.
     constexpr uint32_t LOST_MODEL_BEEP_DELAY_MS = 10000;  // @range(0, 60000)
 
+    // Батарея (control/BatteryMonitor.h): делители — в блоке пинов платы,
+    // здесь — подгонка. BATT_VOLT_TRIM — множитель под мультиметр (Studio
+    // «Наладка → Батарея» считает его сам). BATT_AMPS_PER_VOLT — ампер на
+    // вольт выхода датчика тока (0 — датчика нет), BATT_AMPS_OFFSET_V — его
+    // выход при нулевом токе.
+    constexpr float BATT_VOLT_TRIM = 1.0f;  // @range(0.8, 1.2)
+    constexpr float BATT_AMPS_PER_VOLT = 0.0f;  // @unit(А/В) @range(0, 400)
+    constexpr float BATT_AMPS_OFFSET_V = 0.0f;  // @unit(В) @range(0, 3.3)
+
     // Огни/фара на выходе LIGHT (Config::PIN_LIGHT, control/LightController.h).
     // OFF — не горят, ON — постоянно, DIM — постоянно вполсилы (LIGHT_DIM_PCT),
     // STROBE — авиационный строб (двойная вспышка раз в секунду), STATUS —

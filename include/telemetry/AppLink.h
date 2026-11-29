@@ -7,6 +7,7 @@
 #include "autopilot/AutopilotTypes.h"
 #include "config/Config.h"
 #include "hal/Platform.h"
+#include "control/BatteryMonitor.h"
 #include "control/FlightController.h"
 #include "control/FlightOutputState.h"
 #include "control/GroundCalibration.h"
@@ -32,6 +33,7 @@
 //   pyro test — «проверить запал»: импульс PYRO_PULSE_MS (только DISARM,
 //             лампа 12 В вместо запала, control/PyroController.h);
 //   pyro reset — снять блокировку после боевого импульса (только DISARM);
+//   beep test — три коротких писка пищалкой (только DISARM, control/Beeper.h);
 //   cam snap — снимок камеры (если она есть): строки "@cam {...}" с кадром
 //             JPEG кусками в base64 (telemetry/CameraStream.h).
 //
@@ -73,6 +75,7 @@ public:
 
     // Камера (SENSOR_CAMERA): её состояние — в @live, снимки — по "cam snap".
     void setCamera(CameraStream* stream) { camera = stream; }
+    void setBattery(const BatteryMonitor* monitor) { battery = monitor; }
     // "cam diag" — разбор камеры на стенде (main.cpp печатает в консоль).
     void setCameraDiag(void (*diag)()) { cameraDiag = diag; }
 
@@ -114,6 +117,11 @@ public:
         if (strcmp(command, "pyro reset") == 0)
         {
             controller.requestPyroReset();
+            return true;
+        }
+        if (strcmp(command, "beep test") == 0)
+        {
+            controller.requestBeepTest();
             return true;
         }
         return false;
@@ -251,6 +259,13 @@ public:
             w.add(",\"pyro\":\"%s\",\"pyroh\":%lu", PyroController::name(pyro.getState()),
                   static_cast<unsigned long>(pyro.holdLeftMs(millis())));
         }
+        if (battery && battery->hasSample())
+        {
+            w.add(",\"vb\":%.2f,\"vbu\":%.3f", battery->volts(), battery->rawVolts());
+            w.add(",\"cv\":%.3f,\"ia\":%.2f,\"mah\":%.0f,\"isens\":%s", battery->sensorVolts(), battery->amps(),
+                  battery->mah(), battery->hasCurrentSensor() ? "true" : "false");
+        }
+        if (controller.getBeeper().isTesting()) w.add(",\"beep\":true");
         w.add(",\"hz\":%u}\n", loopStats ? static_cast<unsigned>(loopStats->hz) : 0u);
         return w.overflow ? 0 : w.length;
     }
@@ -281,6 +296,7 @@ private:
     }
 
     FlightController& controller;
+    const BatteryMonitor* battery = nullptr;
     Autopilot* autopilot;
     LoopStats* loopStats;
     CameraStream* camera = nullptr;

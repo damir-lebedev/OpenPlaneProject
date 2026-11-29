@@ -224,7 +224,10 @@ UART8 PE0/PE1 и шина камеры (PA4–PA8, PB7, PC4, PC6, PC7, PE4–PE6
 - В каждой линии серв — **330 Ом**, у ESC ещё **10 кОм на GND** (под
   DevEBox): пока плата грузится, ESC не ловит мусор.
 - Делители B1 (под DevEBox): VBAT 56k/10k, CURR 10k/15k, по 100 нФ —
-  совпадают с `BLACKBOX_VBAT_DIVIDER` / `BLACKBOX_CURRENT_DIVIDER`.
+  совпадают с `BLACKBOX_VBAT_DIVIDER` / `BLACKBOX_CURRENT_DIVIDER`. Подгонка
+  под мультиметр и датчик тока — Studio, «Наладка → Батарея и пищалка»
+  (`BATT_VOLT_TRIM`, ноль `BATT_AMPS_OFFSET_V`, масштаб `BATT_AMPS_PER_VOLT`
+  по ваттметру; «Пискнуть» — команда `beep test`, три писка BUZ).
 - Одна колодка XH держит ~3 А: вход BEC через S3 тянет все сервы. Для
   мощных серв — второй BEC проводом на площадку **5VB** и землю.
 

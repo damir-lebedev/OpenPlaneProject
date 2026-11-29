@@ -198,7 +198,8 @@ Reglerna som håller arkitekturen ren:
 | `MotorReverse.h` | Motorreversering via `Feature::MOTOR_REVERSE` – bara i DISARM; efter ett riktningsbyte nekas ARM i `REVERSE_SETTLE_MS` |
 | `ArmingManager.h` | ARM med brytaren SwA (en övergång OFF→ON med gasen i botten + lägets sensorkontroller), omedelbar DISARM |
 | `FlightOutputState.h` | Önskad PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100 % åt vilket håll som helst), `motorReverse`, `escPulsesOff` (motorsignal), `aux1` (last), `aux2` (kamera) |
-| `Beeper.h` | Summern: via funktionen `BEEPER` eller ”modellen borttappad” på marken |
+| `Beeper.h` | Summern: via funktionen `BEEPER` eller ”modellen borttappad” på marken; test `beep test` (tre pip, bara i DISARM) |
+| `BatteryMonitor.h` | Batteri på B1: volt (kortets delare × `BATT_VOLT_TRIM`), ström (`BATT_AMPS_PER_VOLT`, nollpunkt `BATT_AMPS_OFFSET_V`), mAh; i liveramen `vb`/`vbu`/`cv`/`ia`/`mah` |
 | `LightController.h` | Ljus (utgången LIGHT, PWM 0..255): läge `LIGHT_MODE`, funktionen `LIGHTS`, strobe vid bruten förbindelse, ”hitta mig”, kontrollen `light test` |
 | `PyroController.h` | Tändare (PYRO-utgång, transistor): puls `PYRO_PULSE_MS` från brytaren `PYRO` hållen `PYRO_HOLD_MS`, vid länkbortfall (`PYRO_FAILSAFE_MS`), test `pyro test`, upplåsning `pyro reset`; händelsen går till konsolen och svarta lådan |
 | `GroundCalibration.h` | Markkalibrering av flygplanet: brytargest, steg 1 – horisonten (stjärten upp), steg 2 – markläget; sparas via `ImuSensor::setGroundCalibration()` |

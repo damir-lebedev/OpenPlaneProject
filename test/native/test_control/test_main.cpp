@@ -10,6 +10,10 @@
 
 #include "autopilot/Autopilot.h"
 #include "control/ArmingManager.h"
+#include "control/BatteryMonitor.h"
+#include "control/Beeper.h"
+#include "control/BatteryMonitor.h"
+#include "control/Beeper.h"
 #include "control/ControlCommand.h"
 #include "control/ControlMixer.h"
 #include "control/EscSignal.h"
@@ -933,6 +937,98 @@ void test_flight_outputs_write_pyro_only_on_change()
     TEST_ASSERT_TRUE(outputs.getPyro());
 }
 
+// ------------------------------------------------------------
+// Батарея: делители, поправка под мультиметр, ток, мА·ч
+// ------------------------------------------------------------
+
+static BatteryMonitor::Settings carrierBattery()
+{
+    BatteryMonitor::Settings s;
+    s.voltDivider = 6.6f;        // 56k/10k
+    s.voltTrim = 1.0f;
+    s.currentDivider = 25.0f / 15.0f;
+    s.ampsPerVolt = 40.0f;
+    s.ampsOffsetV = 0.5f;
+    return s;
+}
+
+void test_battery_divider_trim_and_smoothing()
+{
+    BatteryMonitor::Settings s = carrierBattery();
+    s.voltTrim = 1.02f;
+    BatteryMonitor b(s);
+    TEST_ASSERT_FALSE(b.hasSample());
+    TEST_ASSERT_FALSE(b.present());
+    b.update(1900, 300, 0);                                // 1,9 В на пине ×6,6 = 12,54 В
+    TEST_ASSERT_TRUE(b.present());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 12.54f, b.rawVolts());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 12.54f * 1.02f, b.volts());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.5f, b.sensorVolts());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, b.amps());     // на нуле датчика
+    // Скачок сглаживается: за 2 с (20 шагов) — почти дошёл.
+    for (uint32_t t = 100; t <= 2000; t += 100) b.update(1800, 300, t);
+    TEST_ASSERT_FLOAT_WITHIN(0.02f, 11.88f, b.rawVolts());
+    TEST_ASSERT_TRUE(b.rawVolts() > 11.88f);
+    // Только USB: на делителе почти ноль — батареи нет.
+    BatteryMonitor usb(carrierBattery());
+    usb.update(50, 0, 0);
+    TEST_ASSERT_TRUE(usb.hasSample());
+    TEST_ASSERT_FALSE(usb.present());
+}
+
+void test_battery_current_offset_scale_and_mah()
+{
+    BatteryMonitor b(carrierBattery());
+    TEST_ASSERT_TRUE(b.hasCurrentSensor());
+    // 0,6 В на пине ×5/3 = 1,0 В на выходе датчика → (1,0 − 0,5) × 40 = 20 А.
+    b.update(1900, 600, 0);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 20.0f, b.amps());
+    for (uint32_t t = 100; t <= 36000; t += 100) b.update(1900, 600, t);   // 36 с
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 200.0f, b.mah());                       // 20 А × 0,01 ч
+    // Пауза дольше секунды (калибровка) не добавляет мА·ч.
+    const float before = b.mah();
+    b.update(1900, 600, 60000);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, before, b.mah());
+    // Ниже нуля датчика — не отрицательный ток.
+    BatteryMonitor low(carrierBattery());
+    low.update(1900, 150, 0);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, low.amps());
+    // Датчика нет (0 А/В) — ток ноль, выход датчика всё равно виден.
+    BatteryMonitor::Settings none = carrierBattery();
+    none.ampsPerVolt = 0.0f;
+    BatteryMonitor n(none);
+    n.update(1900, 600, 0);
+    TEST_ASSERT_FALSE(n.hasCurrentSensor());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, n.amps());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, n.sensorVolts());
+}
+
+void test_beeper_studio_test_three_beeps_only_disarmed()
+{
+    Beeper b;
+    TEST_ASSERT_FALSE(b.startTest(true, 0));            // ARM — нет
+    TEST_ASSERT_TRUE(b.startTest(false, 1000));
+    TEST_ASSERT_FALSE(b.startTest(false, 1000));        // уже пищит
+    uint32_t onMs = 0;
+    uint32_t edges = 0;
+    bool prev = false;
+    for (uint32_t t = 1000; t < 3000; t += 10)
+    {
+        const bool on = b.update(false, false, false, t);
+        if (on) onMs += 10;
+        if (on && !prev) edges++;
+        prev = on;
+    }
+    TEST_ASSERT_EQUAL_UINT32(Beeper::TEST_BEEPS, edges);
+    TEST_ASSERT_EQUAL_UINT32(Beeper::TEST_BEEPS * Beeper::TEST_HALF_MS, onMs);
+    TEST_ASSERT_FALSE(b.isTesting());
+    // ARM посреди проверки — замолкает сразу.
+    TEST_ASSERT_TRUE(b.startTest(false, 5000));
+    TEST_ASSERT_TRUE(b.update(false, false, false, 5000));
+    TEST_ASSERT_FALSE(b.update(false, true, false, 5010));
+    TEST_ASSERT_FALSE(b.isTesting());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -976,5 +1072,8 @@ int main()
     RUN_TEST(test_pyro_link_loss_does_not_fire_unless_pilot_chose_failsafe);
     RUN_TEST(test_pyro_studio_test_only_disarmed_and_repeatable);
     RUN_TEST(test_flight_outputs_write_pyro_only_on_change);
+    RUN_TEST(test_battery_divider_trim_and_smoothing);
+    RUN_TEST(test_battery_current_offset_scale_and_mah);
+    RUN_TEST(test_beeper_studio_test_three_beeps_only_disarmed);
     return UNITY_END();
 }

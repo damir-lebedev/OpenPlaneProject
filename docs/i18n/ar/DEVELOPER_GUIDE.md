@@ -197,7 +197,8 @@ src/stm32/main.cpp  — البرنامج الثابت لـ STM32H743 (مهام F
 | `MotorReverse.h` | عكس المحرك عبر `Feature::MOTOR_REVERSE` — في DISARM فقط؛ وبعد تبديل الاتجاه يُرفض ARM مدة `REVERSE_SETTLE_MS` |
 | `ArmingManager.h` | ARM بالمفتاح SwA (انتقال OFF→ON والخانق في الأسفل + فحوص حساسات الوضع)، وDISARM فوري |
 | `FlightOutputState.h` | قيم PWM المطلوبة: `aileronLeft` و`aileronRight` و`elevator` و`rudder` و`throttle` (0..100% في أي اتجاه) و`motorReverse` و`escPulsesOff` (تنبيه المحرك) و`aux1` (الحمولة) و`aux2` (الكاميرا) |
-| `Beeper.h` | الصافرة: بوظيفة `BEEPER` أو «فُقد النموذج» على الأرض |
+| `Beeper.h` | الصافرة: بوظيفة `BEEPER` أو «فُقد النموذج» على الأرض؛ اختبار `beep test` (ثلاث صفارات، في DISARM فقط) |
+| `BatteryMonitor.h` | البطارية من B1: الفولت (مقسّم اللوحة × `BATT_VOLT_TRIM`)، التيار (`BATT_AMPS_PER_VOLT`، الصفر `BATT_AMPS_OFFSET_V`)، mAh؛ في الإطار الحي `vb`/`vbu`/`cv`/`ia`/`mah` |
 | `LightController.h` | الأضواء (مخرج LIGHT، PWM من 0 إلى 255): الوضع `LIGHT_MODE`، الوظيفة `LIGHTS`، وميض عند فقدان الاتصال، «ابحث عني»، الفحص `light test` |
 | `PyroController.h` | الصاعق (مخرج PYRO، مفتاح ترانزستور): نبضة `PYRO_PULSE_MS` من المفتاح `PYRO` بعد إمساكه `PYRO_HOLD_MS`، عند فقد الاتصال (`PYRO_FAILSAFE_MS`)، الفحص `pyro test`، فك القفل `pyro reset`؛ الحدث يُسجَّل في الطرفية والصندوق الأسود |
 | `GroundCalibration.h` | معايرة الطائرة على الأرض: حركة المفتاح، والخطوة 1 — الأفق (الذيل مرفوع)، والخطوة 2 — زاوية الوقوف؛ وتُحفظ عبر `ImuSensor::setGroundCalibration()` |

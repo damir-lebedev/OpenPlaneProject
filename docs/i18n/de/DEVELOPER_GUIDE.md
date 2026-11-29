@@ -187,7 +187,8 @@ Die Regeln, die die Architektur sauber halten:
 | `MotorReverse.h` | Motorumkehr über `Feature::MOTOR_REVERSE` – nur im DISARM; nach einem Richtungswechsel wird ARM für `REVERSE_SETTLE_MS` abgelehnt |
 | `ArmingManager.h` | ARM über den Schalter SwA (ein Wechsel OFF→ON bei Gas unten + die Sensorprüfungen des Modus), DISARM sofort |
 | `FlightOutputState.h` | Die gewünschten PWM-Werte: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100 % in beide Richtungen), `motorReverse`, `escPulsesOff` (Motorsignal), `aux1` (Last), `aux2` (Kamera) |
-| `Beeper.h` | Der Summer: über die Funktion `BEEPER` oder „Modell verloren“ am Boden |
+| `Beeper.h` | Der Summer: über die Funktion `BEEPER` oder „Modell verloren“ am Boden; Test `beep test` (drei Pieptöne, nur DISARM) |
+| `BatteryMonitor.h` | Akku an B1: Volt (Teiler der Platine × `BATT_VOLT_TRIM`), Strom (`BATT_AMPS_PER_VOLT`, Nullpunkt `BATT_AMPS_OFFSET_V`), mAh; im Live-Frame `vb`/`vbu`/`cv`/`ia`/`mah` |
 | `LightController.h` | Lichter (Ausgang LIGHT, PWM 0..255): Modus `LIGHT_MODE`, Funktion `LIGHTS`, Blitzer bei Verbindungsverlust, „Finde mich“, Test `light test` |
 | `PyroController.h` | Zünder (PYRO-Ausgang, Schalttransistor): Impuls `PYRO_PULSE_MS` vom Schalter `PYRO` nach `PYRO_HOLD_MS` Halten, bei Verbindungsverlust (`PYRO_FAILSAFE_MS`), Prüfung `pyro test`, Entsperren mit `pyro reset`; Ereignis in Konsole und Blackbox |
 | `GroundCalibration.h` | Bodenkalibrierung des Flugzeugs: Schaltergeste, Schritt 1 – Horizont (Heck hoch), Schritt 2 – Standlage; speichert über `ImuSensor::setGroundCalibration()` |

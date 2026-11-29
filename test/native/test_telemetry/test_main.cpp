@@ -677,7 +677,31 @@ void test_applink_streams_live_while_the_app_listens()
     TEST_ASSERT_TRUE(contains(out, "\"magcal\":false"));
     TEST_ASSERT_TRUE(contains(out, "\"baro\":\"ok\",\"alt\":"));
     TEST_ASSERT_TRUE(contains(out, "\"block\":null,\"cal\":null,\"feat\":[]"));
+    TEST_ASSERT_FALSE(contains(out, "\"vb\""));   // батарею не дали — полей нет
+    TEST_ASSERT_FALSE(contains(out, "\"beep\""));
     TEST_ASSERT_EQUAL('\n', out.back());
+
+    // Батарея и проверка пищалки — в кадре; кадр влезает в строку с запасом.
+    BatteryMonitor::Settings bs;
+    bs.voltDivider = 6.6f;
+    bs.voltTrim = 1.01f;
+    bs.currentDivider = 1.0f;
+    bs.ampsPerVolt = 40.0f;
+    bs.ampsOffsetV = 0.5f;
+    BatteryMonitor battery(bs);
+    battery.update(1900, 750, millis());
+    link.setBattery(&battery);
+    c.type("\x02" "beep test\n");
+    c.plane.tick(rc);
+    takeSerial();
+    fake::advanceMs(AppLink::FRAME_PERIOD_MS);
+    link.update(millis());
+    const std::string power = takeSerial();
+    TEST_ASSERT_TRUE_MESSAGE(contains(power, "\"vb\":12.67,\"vbu\":12.540"), power.c_str());
+    TEST_ASSERT_TRUE(contains(power, "\"cv\":0.750,\"ia\":10.00,\"mah\":0,\"isens\":true"));
+    TEST_ASSERT_TRUE(contains(power, "\"beep\":true"));
+    TEST_ASSERT_TRUE_MESSAGE(power.size() < AppLink::LIVE_LINE_MAX - 128, std::to_string(power.size()).c_str());
+    link.setBattery(nullptr);
 
     // Не чаще FRAME_PERIOD_MS.
     link.update(millis());

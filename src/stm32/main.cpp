@@ -39,6 +39,7 @@
 #include "autopilot/PilotSwitches.h"
 #include "config/Config.h"
 #include "control/ArmingManager.h"
+#include "control/BatteryMonitor.h"
 #include "control/ControlMixer.h"
 #include "control/FlightController.h"
 #include "control/FlightOutputs.h"
@@ -154,6 +155,8 @@ BlackBox blackBox(flightController, autopilot, loopStats, blackBoxStorage, &pilo
 DebugLogger debugLogger(flightController, &autopilot, &loopStats);
 DebugConsole debugConsole(flightController, flightOutputs, autopilot, debugLogger, &board, &blackBox);
 AppLink appLink(flightController, &autopilot, &loopStats);   // живая связь с OpenPlane Studio
+BatteryMonitor battery({Config::BLACKBOX_VBAT_DIVIDER, Config::BATT_VOLT_TRIM, Config::BLACKBOX_CURRENT_DIVIDER,
+                        Config::BATT_AMPS_PER_VOLT, Config::BATT_AMPS_OFFSET_V});
 MavlinkTelemetry mavlink(*board.telemetryUart(), flightController, &autopilot, &loopStats);
 OledDisplay oledDisplay(flightController, &autopilot, loopStats);
 
@@ -372,6 +375,16 @@ static void setupSensors()
 // Задачи.
 // ------------------------------------------------------------
 
+// Батарея и ток с B1 — раз в 100 мс в полётной задаче (АЦП 12 бит, 3,3 В).
+static void sampleBattery(uint32_t nowMs)
+{
+    static uint32_t lastMs = 0;
+    if (battery.hasSample() && nowMs - lastMs < 100) return;
+    lastMs = nowMs;
+    const auto mv = [](int16_t pin) { return static_cast<uint32_t>(analogRead(pin)) * 3300u / 4095u; };
+    battery.update(mv(Config::PIN_VBAT_ADC), mv(Config::PIN_CURRENT_ADC), nowMs);
+}
+
 static void flightTask(void*)
 {
     TickType_t lastWake = xTaskGetTickCount();
@@ -384,6 +397,7 @@ static void flightTask(void*)
         mavlink.update();
         debugLogger.update();
         debugConsole.update();
+        sampleBattery(millis());
         appLink.update(millis());
 
         const uint32_t workUs = micros() - start;
@@ -465,6 +479,8 @@ void setup()
 #endif
     debugConsole.setAppLink(&appLink);
     appLink.setCamera(&cameraStream);
+    analogReadResolution(12);
+    appLink.setBattery(&battery);
 #if SENSOR_CAMERA == SENSOR_CAMERA_OV5640
     appLink.setCameraDiag(cameraDiag);
 #endif

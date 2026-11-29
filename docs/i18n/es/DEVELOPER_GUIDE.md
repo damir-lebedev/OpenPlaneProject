@@ -187,7 +187,8 @@ Las reglas que mantienen limpia la arquitectura:
 | `MotorReverse.h` | Inversión del motor con `Feature::MOTOR_REVERSE`, solo en DISARM; tras cambiar el sentido, el ARM se rechaza durante `REVERSE_SETTLE_MS` |
 | `ArmingManager.h` | ARM con el interruptor SwA (una transición OFF→ON con el acelerador abajo + las comprobaciones de sensores del modo), DISARM instantáneo |
 | `FlightOutputState.h` | Los PWM deseados: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100 % en cualquier sentido), `motorReverse`, `escPulsesOff` (señal del motor), `aux1` (carga), `aux2` (cámara) |
-| `Beeper.h` | El zumbador: por la función `BEEPER` o «modelo perdido» en tierra |
+| `Beeper.h` | El zumbador: por la función `BEEPER` o «modelo perdido» en tierra; prueba `beep test` (tres pitidos, solo en DISARM) |
+| `BatteryMonitor.h` | Batería en B1: voltios (divisor de la placa × `BATT_VOLT_TRIM`), corriente (`BATT_AMPS_PER_VOLT`, cero `BATT_AMPS_OFFSET_V`), mAh; en el cuadro en vivo `vb`/`vbu`/`cv`/`ia`/`mah` |
 | `LightController.h` | Luces (salida LIGHT, PWM 0..255): modo `LIGHT_MODE`, función `LIGHTS`, estroboscopio al perder la señal, «encuéntrame», prueba `light test` |
 | `PyroController.h` | Detonador (salida PYRO, transistor): pulso `PYRO_PULSE_MS` desde el interruptor `PYRO` mantenido `PYRO_HOLD_MS`, por pérdida de enlace (`PYRO_FAILSAFE_MS`), prueba `pyro test`, desbloqueo con `pyro reset`; el evento va a la consola y a la caja negra |
 | `GroundCalibration.h` | Calibración en tierra del avión: gesto del interruptor; paso 1, el horizonte (cola arriba); paso 2, la actitud en tierra; se guarda con `ImuSensor::setGroundCalibration()` |

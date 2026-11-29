@@ -198,7 +198,8 @@ The rules that keep the architecture clean:
 | `MotorReverse.h` | Motor reverse via `Feature::MOTOR_REVERSE` — only when disarmed; after a direction change ARM is refused for `REVERSE_SETTLE_MS` |
 | `ArmingManager.h` | ARM with the SwA switch (an OFF→ON transition with the throttle down + the mode's sensor checks), instant DISARM |
 | `FlightOutputState.h` | The desired PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle` (0..100% in either direction), `motorReverse`, `escPulsesOff` (motor signal), `aux1` (payload), `aux2` (camera) |
-| `Beeper.h` | The buzzer: by the `BEEPER` function or “model lost” on the ground |
+| `Beeper.h` | The buzzer: by the `BEEPER` function or “model lost” on the ground; test `beep test` (three beeps, DISARM only) |
+| `BatteryMonitor.h` | Battery on B1: volts (board divider × `BATT_VOLT_TRIM`), current (`BATT_AMPS_PER_VOLT`, zero `BATT_AMPS_OFFSET_V`), mAh; in the live frame `vb`/`vbu`/`cv`/`ia`/`mah` |
 | `LightController.h` | Lights (LIGHT output, PWM 0..255): `LIGHT_MODE`, the `LIGHTS` function, strobe on link loss, “find me”, the `light test` check |
 | `PyroController.h` | Igniter (PYRO output, switch): a `PYRO_PULSE_MS` pulse from the `PYRO` switch held for `PYRO_HOLD_MS`, on link loss (`PYRO_FAILSAFE_MS`), the `pyro test` check, unlocking with `pyro reset`; the event goes to the console and the black box |
 | `GroundCalibration.h` | Ground calibration of the airplane: switch gesture, step 1 — the horizon (tail up), step 2 — the parking attitude; saves through `ImuSensor::setGroundCalibration()` |

@@ -127,6 +127,11 @@ public:
         if (autopilot) autopilot->update(arming.isArmed(), receiverFailsafe, reversed ? Config::PWM_MIN : pilotThrottle, sticks);
 
         updateCalibration(rc, receiverFailsafe, nowMs);
+        if (beepTestRequested)
+        {
+            beepTestRequested = false;
+            beeper.startTest(arming.isArmed(), nowMs);
+        }
         outputs.setBuzzer(beeper.update(in.has(Feature::BEEPER), arming.isArmed(), receiverFailsafe, nowMs) ||
                           signals.light(nowMs));
         updateLights(in, receiverFailsafe, nowMs);
@@ -238,6 +243,8 @@ public:
     // выполняет такт полёта; в ARM не выполняются.
     void requestPyroTest() { pyroTestRequested = true; }
     void requestPyroReset() { pyroResetRequested = true; }
+    void requestBeepTest() { beepTestRequested = true; }
+    const Beeper& getBeeper() const { return beeper; }
 
 
 private:
@@ -257,6 +264,7 @@ private:
     SignalPlayer signals;
     LightController lights;
     volatile bool lightTestRequested = false;
+    volatile bool beepTestRequested = false;
     PyroController pyro;
     volatile bool pyroTestRequested = false;
     volatile bool pyroResetRequested = false;

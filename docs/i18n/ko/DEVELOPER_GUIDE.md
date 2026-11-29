@@ -187,7 +187,8 @@ src/stm32/main.cpp  — STM32H743 펌웨어(FreeRTOS 태스크, MAVLink)
 | `MotorReverse.h` | `Feature::MOTOR_REVERSE`에 의한 모터 역회전 — DISARM 상태에서만, 방향을 바꾼 뒤 `REVERSE_SETTLE_MS` 동안 ARM 거부 |
 | `ArmingManager.h` | SwA 스위치로 ARM(스로틀을 맨 아래에 둔 상태에서 OFF→ON 전환 + 해당 모드에 필요한 센서 점검), DISARM은 즉시 |
 | `FlightOutputState.h` | 원하는 PWM: `aileronLeft`, `aileronRight`, `elevator`, `rudder`, `throttle`(어느 방향이든 0..100%), `motorReverse`, `escPulsesOff`(모터 알림), `aux1`(페이로드), `aux2`(카메라) |
-| `Beeper.h` | 부저: `BEEPER` 기능에 의해, 또는 지상에서 “기체 분실” 시 울림 |
+| `Beeper.h` | 부저: `BEEPER` 기능에 의해, 또는 지상에서 “기체 분실” 시 울림; 점검 `beep test` (세 번 울림, DISARM 에서만) |
+| `BatteryMonitor.h` | B1 배터리: 전압 (보드 분압비 × `BATT_VOLT_TRIM`), 전류 (`BATT_AMPS_PER_VOLT`, 영점 `BATT_AMPS_OFFSET_V`), mAh; 라이브 프레임의 `vb`/`vbu`/`cv`/`ia`/`mah` |
 | `LightController.h` | 조명(LIGHT 출력, PWM 0..255): 모드 `LIGHT_MODE`, 기능 `LIGHTS`, 통신 두절 시 스트로브, “나 찾기”, 점검 `light test` |
 | `PyroController.h` | 점화기(PYRO 출력, 스위치 소자): `PYRO` 스위치를 `PYRO_HOLD_MS` 유지 시 `PYRO_PULSE_MS` 펄스, 링크 끊김 시(`PYRO_FAILSAFE_MS`), 점검 `pyro test`, 잠금 해제 `pyro reset`; 이벤트는 콘솔과 블랙박스에 기록 |
 | `GroundCalibration.h` | 비행기 지상 캘리브레이션: 스위치 동작, 1단계는 수평 기준(꼬리 들기), 2단계는 주기 자세. `ImuSensor::setGroundCalibration()`으로 저장 |
