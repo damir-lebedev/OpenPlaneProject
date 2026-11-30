@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
 
+#include <string.h>
+
 #include "rc/CrsfParser.h"
 #include "rc/Packed11.h"
 
@@ -17,7 +19,13 @@
 //   0x13 — статистика связи: LQ (%), RSSI (−dBm), протокол, мощность.
 // Шкала: 12 бит 0…4096 → 988…2012 мкс (центр 2048 = 1500),
 //        8 бит 0…256 → 988…2012 мкс (центр 128 = 1500).
-// Остальные типы (MSP 0x21/0x22, 12-битные «хвосты» 0x30+) пропускаем.
+// 115b: кадры 0x30…0x33 (новые прошивки Ghost) — та же раскладка и шкала,
+// что у 0x10…0x13; в статистике ещё режим радио (Normal, Race, Long Range…)
+// — телеметрия в пульт идёт только в режимах, где у Ghost есть обратный канал.
+// MSP с пульта (0x21 — запрос с ответом, 0x22 — запись) — в очередь
+// takeMsp(), ответ — copter/GhstTelemetry.h.
+// Любой целый кадр нам открывает окно ответа (takeFrameEnd): телеметрию
+// полётник шлёт тем же проводом через 1–2 мс после него.
 //
 // Каналы готовы, только когда пришёл хотя бы один кадр с каналами 5–8:
 // без него AUX (ARM, режимы) лежали бы в 1500 «по умолчанию».
@@ -33,6 +41,13 @@ public:
     static constexpr uint8_t TYPE_CHANNELS_9TO12 = 0x11;
     static constexpr uint8_t TYPE_CHANNELS_13TO16 = 0x12;
     static constexpr uint8_t TYPE_CHANNELS_RSSI = 0x13;
+    static constexpr uint8_t TYPE_CHANNELS12_5TO8 = 0x30;
+    static constexpr uint8_t TYPE_CHANNELS12_RSSI = 0x33;
+    static constexpr uint8_t TYPE_MSP_REQ = 0x21;
+    static constexpr uint8_t TYPE_MSP_WRITE = 0x22;
+    // Режимы радио Ghost (байт 3 статистики), у которых есть телеметрия.
+    static constexpr uint8_t RF_NORMAL = 0x05, RF_RACE = 0x06, RF_LONGRANGE = 0x08, RF_RACE250 = 0x0A;
+    static constexpr uint8_t MSP_QUEUE = 4;
     static constexpr uint8_t RC_PAYLOAD = 10;
     static constexpr uint8_t MAX_FRAME = 16;             // адрес + длина + 14
     static constexpr uint8_t CHANNELS = Packed11::CHANNELS;
@@ -81,7 +96,32 @@ public:
     int16_t linkQuality() const { return statsSeen ? quality : -1; }
     int16_t rssiDbm() const { return statsSeen ? static_cast<int16_t>(-rssi) : 0; }
     uint32_t badFrames() const { return bad; }
+    uint8_t rfMode() const { return rfProtocol; }
 
+    // Обратный канал есть (по режиму радио из статистики) — можно слать телеметрию.
+    bool telemetryAllowed() const
+    {
+        return rfProtocol == RF_NORMAL || rfProtocol == RF_RACE || rfProtocol == RF_LONGRANGE || rfProtocol == RF_RACE250;
+    }
+
+    // true один раз после каждого целого кадра нам (с любым типом).
+    bool takeFrameEnd()
+    {
+        const bool was = frameEnd;
+        frameEnd = false;
+        return was;
+    }
+
+    // Кадр MSP с пульта целиком (0x82, длина, тип, данные, CRC); 0 — нет.
+    uint8_t takeMsp(uint8_t* out)
+    {
+        if (mspHead == mspTail) return 0;
+        const uint8_t* f = mspFrames[mspTail];
+        const uint8_t length = static_cast<uint8_t>(f[1] + 2);
+        memcpy(out, f, length);
+        mspTail = static_cast<uint8_t>((mspTail + 1) % MSP_QUEUE);
+        return length;
+    }
 
 private:
 
@@ -92,7 +132,11 @@ private:
     uint8_t rssi = 0;                                    // −dBm
     bool statsSeen = false;
     bool auxSeen = false;
+    bool frameEnd = false;
+    uint8_t rfProtocol = 0;
     uint32_t bad = 0;
+    uint8_t mspFrames[MSP_QUEUE][MAX_FRAME] = {};
+    uint8_t mspHead = 0, mspTail = 0;
 
     bool decode()
     {
@@ -103,8 +147,21 @@ private:
             return false;
         }
 
-        const uint8_t type = frame[2];
+        frameEnd = true;
+        uint8_t type = frame[2];
         const uint8_t* p = frame + 3;
+        if (type == TYPE_MSP_REQ || type == TYPE_MSP_WRITE)
+        {
+            const uint8_t next = static_cast<uint8_t>((mspHead + 1) % MSP_QUEUE);
+            if (next != mspTail)   // очередь полна — кадр теряется, пульт спросит снова
+            {
+                memcpy(mspFrames[mspHead], frame, static_cast<size_t>(length + 2));
+                mspHead = next;
+            }
+            return false;
+        }
+        if (type >= TYPE_CHANNELS12_5TO8 && type <= TYPE_CHANNELS12_RSSI)
+            type = static_cast<uint8_t>(type - TYPE_CHANNELS12_5TO8 + TYPE_CHANNELS_5TO8);
         if (type < TYPE_CHANNELS_5TO8 || type > TYPE_CHANNELS_RSSI || length - 2 != RC_PAYLOAD) return false;
 
         // 4 × 12 бит, младшие биты первыми: ch1 = p0 | p1[3:0] << 8 …
@@ -118,6 +175,7 @@ private:
         {
             quality = tail[0];
             rssi = tail[1];
+            rfProtocol = tail[2];
             statsSeen = true;
             return true;
         }

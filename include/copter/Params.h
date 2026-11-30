@@ -402,6 +402,7 @@ namespace copter
         PARAM_RTH_BREADCRUMBS,
         PARAM_RTH_PATH_M,
         PARAM_CRSF_TELEMETRY,
+        PARAM_REPORT_CELL_VOLTAGE,     // 115b: GHST (copter/GhstTelemetry.h)
         PARAM_TLM_PROTOCOL,            // 119: SmartPort/iBUS (copter/RxTelemetry.h)
         PARAM_TLM_INVERTED,
         PARAM_ESC_SENSOR_HALFDUPLEX,      // 092: copter/EscSensor.h
@@ -1091,7 +1092,9 @@ namespace copter
             { "rth_path_m", kInt, kMaster, kGroupGps, 0, 1000, 100, kTable, "м", nullptr, 0,
               "сколько метров пути помнить для высоты возврата: не ниже наибольшей высоты на них + gps_rescue_initial_climb; 0 — выключено" },
             { "crsf_telemetry", kEnum, kMaster, kGroupRx, 0, 1, 1, kTable, "", OFF_ON, 2,
-              "телеметрия в пульт по CRSF: батарея, GPS, ориентация, режим" },
+              "телеметрия в пульт по CRSF и GHST: батарея, GPS, ориентация, режим; без неё нет и настройки с пульта (MSP)" },
+            { "report_cell_voltage", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", OFF_ON, 2,
+              "ON — в телеметрию GHST идёт напряжение ячейки (среднее), а не всей батареи" },
             { "tlm_protocol", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", TLM_PROTOCOLS, 2,
               "телеметрия на serial_tlm_uart: SMARTPORT — FrSky S.Port (X8R, R-XSR, XM+), IBUS — вход SENS FlySky (FS-iA6B, FS-X6B); в serial — бит 32 или 4096" },
             { "tlm_inverted", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", OFF_ON, 2,

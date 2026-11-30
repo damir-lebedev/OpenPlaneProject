@@ -37,22 +37,16 @@ namespace copter
     constexpr uint8_t CRSF_FRAME_MSP_WRITE = 0x7C;
     constexpr uint8_t CRSF_ADDRESS_RADIO = 0xEA;
 
-    class CrsfMsp
+    // Куски MSP поверх линии приёмника — общее для CRSF и GHST (115b):
+    // собрать запрос из кусков, разрезать ответ. Обёртка кадра — у наследников.
+    class MspChunks
     {
     public:
-        static constexpr uint8_t MAX_FRAME = 64;
-        static constexpr uint8_t CHUNK = MAX_FRAME - 6;   // без 0xC8, длины, типа, куда, откуда, CRC
-
-        // Кадр CRSF целиком (CRC уже проверена приёмником). true — запрос собран:
-        // request() отдать в CopterMsp, ответ (если wantsReply()) — в reply().
-        bool feed(const uint8_t* frame, uint8_t length)
+        // Кусок запроса: p[0] — байт состояния, дальше данные; isWrite — без ответа.
+        // true — запрос собран: request() отдать в CopterMsp, ответ — в reply().
+        bool feedChunk(const uint8_t* p, uint8_t n, bool isWrite)
         {
-            if (length < 7) return false;
-            const uint8_t type = frame[2];
-            if (type != CRSF_FRAME_MSP_REQ && type != CRSF_FRAME_MSP_WRITE) return false;
-            if (frame[3] != CRSF_ADDRESS_FC) return false;
-            const uint8_t* p = frame + 5;
-            const uint8_t n = static_cast<uint8_t>(length - 6);   // кусок без CRC
+            if (n < 1) return false;
             const uint8_t status = p[0];
             const uint8_t seq = status & 0x0F;
             if (status & 0x10)
@@ -83,8 +77,7 @@ namespace copter
                 req.cmd = cmd;
                 req.size = size;
                 received = 0;
-                origin = frame[4];
-                write = type == CRSF_FRAME_MSP_WRITE;
+                write = isWrite;
                 collecting = true;
                 return take(p + head, static_cast<uint8_t>(n - head), seq);
             }
@@ -141,25 +134,19 @@ namespace copter
 
         bool pending() const { return respAt < respLength; }
 
-        // Следующий кусок ответа — кадр CRSF 0x7B в out; длина (0 — нечего слать).
-        uint8_t next(uint8_t* out)
+        // Следующий кусок ответа в out: байт состояния и до room − 1 байт
+        // данных; длина (0 — нечего слать).
+        uint8_t nextChunk(uint8_t* out, size_t room)
         {
-            if (!pending()) return 0;
+            if (!pending() || room < 2) return 0;
             size_t chunk = respLength - respAt;
-            if (chunk > CHUNK - 1u) chunk = CHUNK - 1u;
-            out[0] = CRSF_ADDRESS_FC;
-            out[1] = static_cast<uint8_t>(chunk + 5);   // тип, куда, откуда, состояние, кусок, CRC
-            out[2] = CRSF_FRAME_MSP_RESP;
-            out[3] = origin;
-            out[4] = CRSF_ADDRESS_FC;
-            out[5] = static_cast<uint8_t>((txSeq & 0x0F) | (respFirst ? 0x10 : 0) | (respVersion << 5) | (respError ? 0x80 : 0));
-            memcpy(out + 6, resp + respAt, chunk);
+            if (chunk > room - 1u) chunk = room - 1u;
+            out[0] = static_cast<uint8_t>((txSeq & 0x0F) | (respFirst ? 0x10 : 0) | (respVersion << 5) | (respError ? 0x80 : 0));
+            memcpy(out + 1, resp + respAt, chunk);
             respAt += chunk;
             respFirst = false;
             txSeq = static_cast<uint8_t>((txSeq + 1) & 0x0F);
-            const uint8_t length = static_cast<uint8_t>(chunk + 6);
-            out[length] = crsfCrc(out + 2, static_cast<uint8_t>(length - 2));
-            return static_cast<uint8_t>(length + 1);
+            return static_cast<uint8_t>(chunk + 1);
         }
 
         uint32_t dropped = 0;   // запросов потеряно (кусок пропал, слишком длинный)
@@ -179,12 +166,50 @@ namespace copter
 
         msp::Parser req;
         uint16_t received = 0;
-        uint8_t lastSeq = 0, origin = CRSF_ADDRESS_RADIO;
+        uint8_t lastSeq = 0;
         bool collecting = false, write = false;
 
         uint8_t resp[msp::MAX_PAYLOAD + 6] = {};
         size_t respLength = 0, respAt = 0;
         uint8_t respVersion = 1, txSeq = 0;
         bool respError = false, respFirst = false;
+    };
+
+    class CrsfMsp : public MspChunks
+    {
+    public:
+        static constexpr uint8_t MAX_FRAME = 64;
+        static constexpr uint8_t CHUNK = MAX_FRAME - 6;   // без 0xC8, длины, типа, куда, откуда, CRC
+
+        // Кадр CRSF целиком (CRC уже проверена приёмником). true — запрос собран:
+        // request() отдать в CopterMsp, ответ (если wantsReply()) — в reply().
+        bool feed(const uint8_t* frame, uint8_t length)
+        {
+            if (length < 7) return false;
+            const uint8_t type = frame[2];
+            if (type != CRSF_FRAME_MSP_REQ && type != CRSF_FRAME_MSP_WRITE) return false;
+            if (frame[3] != CRSF_ADDRESS_FC) return false;
+            const uint8_t* p = frame + 5;
+            if ((p[0] & 0x10) != 0) origin = frame[4];
+            return feedChunk(p, static_cast<uint8_t>(length - 6), type == CRSF_FRAME_MSP_WRITE);   // кусок без CRC
+        }
+
+        // Следующий кусок ответа — кадр CRSF 0x7B в out; длина (0 — нечего слать).
+        uint8_t next(uint8_t* out)
+        {
+            const uint8_t chunk = nextChunk(out + 5, CHUNK);
+            if (!chunk) return 0;
+            out[0] = CRSF_ADDRESS_FC;
+            out[1] = static_cast<uint8_t>(chunk + 4);   // тип, куда, откуда, состояние и кусок, CRC
+            out[2] = CRSF_FRAME_MSP_RESP;
+            out[3] = origin;
+            out[4] = CRSF_ADDRESS_FC;
+            const uint8_t length = static_cast<uint8_t>(chunk + 5);
+            out[length] = crsfCrc(out + 2, static_cast<uint8_t>(length - 2));
+            return static_cast<uint8_t>(length + 1);
+        }
+
+    private:
+        uint8_t origin = CRSF_ADDRESS_RADIO;
     };
 }

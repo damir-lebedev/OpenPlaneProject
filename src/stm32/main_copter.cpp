@@ -41,6 +41,7 @@
 #include "copter/CrsfMsp.h"
 #include "copter/CrsfTelemetry.h"
 #include "copter/RxTelemetry.h"
+#include "copter/GhstTelemetry.h"
 #include "copter/DisplayPort.h"
 #include "copter/Compass.h"
 #include "copter/Declination.h"
@@ -240,6 +241,11 @@ static uint32_t lastGpsMs = 0, lastTelemetryMs = 0;
 copter::CrsfTelemetry crsfTelemetry;
 copter::CrsfMsp crsfMsp;   // настройка с пульта: Lua-скрипты BF, VTX Admin ELRS
 static bool crsfTelemetryOn = false;
+// 115b: телеметрия и MSP по GHST — тем же проводом, в окне после кадра Ghost
+copter::GhstTelemetry ghstTelemetry;
+copter::GhstMsp ghstMsp(crsfMsp);   // буферы — у crsfMsp (протокол один)
+static bool ghstTelemetryOn = false;
+static uint32_t lastGhstTlmMs = 0;
 // 119: телеметрия SmartPort / iBUS на своём UART (copter/RxTelemetry.h)
 Stm32TelemetryPort tlmPort;
 // 092: телеметрия регуляторов по проводу TLM (serial_esc_uart), опрос 100 Гц
@@ -248,7 +254,7 @@ copter::EscSensor escSensor;
 copter::IbusTelemetry ibusTelemetry;
 copter::SmartPortTelemetry smartPortTelemetry;
 static copter::TlmProtocol tlmProtocol = copter::TlmProtocol::SMARTPORT;
-static copter::RxTelemetryData tlmData;   // снимок раз в 50 мс, отвечаем из него
+static copter::GhstTelemetryData tlmData;   // снимок раз в 50 мс, отвечаем из него
 static uint32_t lastTlmDataMs = 0;
 static copter::CopterMode switchMode = copter::CopterMode::ACRO;   // режим на тумблерах (без ARM — для пульта)
 static volatile bool sticksUp = false;   // газ или тангаж вверх — убрать статистику OSD
@@ -471,6 +477,9 @@ static void applySettings()
     configureBuzzer();
     crsfTelemetryOn = copterParams.value(copter::PARAM_CRSF_TELEMETRY) > 0.5f &&
                       rcReceiver.getProtocol() == Config::RxProtocol::CRSF;
+    ghstTelemetryOn = copterParams.value(copter::PARAM_CRSF_TELEMETRY) > 0.5f &&
+                      rcReceiver.getProtocol() == Config::RxProtocol::GHST;
+    tlmData.cellVoltage = copterParams.value(copter::PARAM_REPORT_CELL_VOLTAGE) > 0.5f;
     // другая рама — выходы на моторы настраиваются только при включении
     const uint8_t motorCount = copterController.getTune().frame.count;
     const bool bidirChanged = outputsAtBoot && (copterParams.value(copter::PARAM_DSHOT_BIDIR) > 0.5f) != bidirAtBoot;
@@ -683,6 +692,9 @@ static void updateRxTelemetryData()
     tlmData.heightM = s.altitude;
     tlmData.homeSet = gpsHome.hasHome();
     tlmData.homeDistM = tlmData.homeSet ? gpsHome.distanceM() : 0.0f;
+    tlmData.homeBearingDeg = gpsHome.bearingHomeDeg();
+    tlmData.hasMag = compass != nullptr;
+    tlmData.hasBaro = baroSensor.isAvailable();
     const bool rescue = (s.rescuePhase != copter::RescuePhase::IDLE && s.rescuePhase != copter::RescuePhase::ABORT) ||
                         s.deadReckPhase != copter::DeadReckonPhase::IDLE;
     const copter::CopterMode mode = tlmData.armed ? s.mode : switchMode;
@@ -700,7 +712,7 @@ static void updateRxTelemetryData()
 static void serviceRxTelemetry()
 {
     const bool fport = rcReceiver.getProtocol() == Config::RxProtocol::FPORT;
-    if (!tlmPort.isOpen() && !fport) return;
+    if (!tlmPort.isOpen() && !fport && !ghstTelemetryOn) return;
     if (millis() - lastTlmDataMs >= 50)
     {
         lastTlmDataMs = millis();
@@ -728,18 +740,36 @@ static void replyFport()
     if (n) board.rcUart().write(out, n);
 }
 
-// MSP с пульта (CRSF 0x7A/0x7C): собрать запрос, ответить через CopterMsp.
-// Ответ уходит кусками вместо кадров телеметрии (sendCrsfMsp).
+// 115b: окно после кадра Ghost — один кадр: кусок ответа MSP вне очереди,
+// иначе телеметрия по кругу (кадр не чаще 25 мс — каждый тип ~10 Гц).
+static void replyGhst()
+{
+    if (!rcReceiver.ghstReplyDue(micros()) || !ghstTelemetryOn) return;
+    uint8_t out[copter::GhstTelemetry::MAX_FRAME];
+    uint8_t n = ghstMsp.next(out);
+    if (!n && millis() - lastGhstTlmMs >= 25)
+    {
+        lastGhstTlmMs = millis();
+        n = ghstTelemetry.next(tlmData, out);
+    }
+    if (n) board.rcUart().write(out, n);
+}
+
+// MSP с пульта (CRSF 0x7A/0x7C, GHST 0x21/0x22): собрать запрос, ответить
+// через CopterMsp. Ответ уходит кусками вместо кадров телеметрии
+// (sendCrsfMsp, replyGhst).
 static void pollCrsfMsp()
 {
     uint8_t frame[copter::CrsfMsp::MAX_FRAME];
     uint8_t n;
+    const bool ghost = rcReceiver.getProtocol() == Config::RxProtocol::GHST;
+    copter::MspChunks& link = crsfMsp;
     while ((n = rcReceiver.takeMsp(frame)) != 0)
     {
-        if (!crsfMsp.feed(frame, n)) continue;
+        if (!(ghost ? ghstMsp.feed(frame, n) : crsfMsp.feed(frame, n))) continue;
         msp::Writer w;
-        const bool ok = copterConsole.mspHandler().process(crsfMsp.request(), w, millis());
-        if (crsfMsp.wantsReply() && crsfTelemetryOn) crsfMsp.reply(ok, w.buf, w.length);
+        const bool ok = copterConsole.mspHandler().process(link.request(), w, millis());
+        if (link.wantsReply() && (ghost ? ghstTelemetryOn : crsfTelemetryOn)) link.reply(ok, w.buf, w.length);
     }
 }
 
@@ -1307,6 +1337,7 @@ static void flightTask(void*)
         }
         rcReceiver.update();
         replyFport();
+        replyGhst();
         pollCrsfMsp();
         copter::CopterRc rc = readRc();
         rssi.update(rcReceiver.getState().data(), Config::RC_CHANNELS, rcReceiver.getRssiDbm(), rcReceiver.getGoodFrameCount(),

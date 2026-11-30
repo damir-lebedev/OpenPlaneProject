@@ -610,7 +610,7 @@ std::string ghstWide(const RcChannels& rc)
 }
 
 // Каналы 1–4 + четыре по 8 бит, начиная с канала first (4 — CH5…CH8, 8 — CH9…CH12).
-std::string ghstChannels(const RcChannels& rc, uint8_t first = 4, bool corruptCrc = false)
+std::string ghstChannels(const RcChannels& rc, uint8_t first = 4, bool corruptCrc = false, bool newTypes = false)
 {
     std::string payload = ghstWide(rc);
     for (uint8_t i = 0; i < 4; ++i)
@@ -619,18 +619,19 @@ std::string ghstChannels(const RcChannels& rc, uint8_t first = 4, bool corruptCr
         const uint16_t us = channel < Config::RC_CHANNELS ? rc.value[channel] : 1500;
         payload.push_back(static_cast<char>((us - 988) / 4));
     }
-    return ghstFrame(static_cast<uint8_t>(GhstParser::TYPE_CHANNELS_5TO8 + (first - 4) / 4), payload, corruptCrc);
+    const uint8_t base = newTypes ? GhstParser::TYPE_CHANNELS12_5TO8 : GhstParser::TYPE_CHANNELS_5TO8;
+    return ghstFrame(static_cast<uint8_t>(base + (first - 4) / 4), payload, corruptCrc);
 }
 
 // Каналы 1–4 + статистика: LQ, RSSI (−dBm), протокол, мощность.
-std::string ghstRssi(const RcChannels& rc, uint8_t linkQuality, uint8_t minusDbm = 70)
+std::string ghstRssi(const RcChannels& rc, uint8_t linkQuality, uint8_t minusDbm = 70, uint8_t rfMode = 2, bool newTypes = false)
 {
     std::string payload = ghstWide(rc);
     payload.push_back(static_cast<char>(linkQuality));
     payload.push_back(static_cast<char>(minusDbm));
-    payload.push_back(static_cast<char>(2));
+    payload.push_back(static_cast<char>(rfMode));
     payload.push_back(static_cast<char>(20));
-    return ghstFrame(GhstParser::TYPE_CHANNELS_RSSI, payload);
+    return ghstFrame(newTypes ? GhstParser::TYPE_CHANNELS12_RSSI : GhstParser::TYPE_CHANNELS_RSSI, payload);
 }
 }  // namespace
 
@@ -748,6 +749,74 @@ void test_ghst_frame_split_across_reads_is_assembled()
     receiver.update();
     TEST_ASSERT_EQUAL_UINT32(1, receiver.getGoodFrameCount());
     TEST_ASSERT_EQUAL_UINT16(1252, receiver.getState().get(Channels::AILERON));
+}
+
+// 115b: кадры 0x30…0x33 новых прошивок Ghost — та же раскладка, что у 0x10…0x13.
+void test_ghst_new_frame_types_0x30_decode_like_old()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::GHST);
+    receiver.begin();
+
+    RcChannels rc;
+    rc.set(Channels::AILERON, 1200).set(Channels::THROTTLE, 1100).set(Channels::ARM, 1900).set(9, 1700);
+    uart.push(ghstChannels(rc, 4, false, true) + ghstChannels(rc, 8, false, true) + ghstRssi(rc, 77, 60, 5, true));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(3, receiver.getGoodFrameCount());
+    TEST_ASSERT_EQUAL_UINT16(1200, receiver.getState().get(Channels::AILERON));
+    TEST_ASSERT_EQUAL_UINT16(1900, receiver.getState().get(Channels::ARM));
+    TEST_ASSERT_EQUAL_UINT16(1700, receiver.getState().get(9));
+    TEST_ASSERT_EQUAL_INT16(77, receiver.getLinkQuality());
+    TEST_ASSERT_EQUAL_INT16(-60, receiver.getRssiDbm());
+}
+
+// 115b: окно телеметрии — 1–2 мс после кадра, раз на кадр, только в режимах
+// радио с обратным каналом (Normal 5, Race 6, Long Range 8, Race250 10).
+void test_ghst_reply_window_opens_after_frame_only_in_telemetry_modes()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::GHST);
+    receiver.begin();
+    RcChannels rc;
+    rc.set(Channels::THROTTLE, 1100);
+
+    uart.push(ghstChannels(rc) + ghstRssi(rc, 100, 60, 2));   // Race 500 — без телеметрии
+    receiver.update();
+    fake::advanceUs(1200);
+    TEST_ASSERT_FALSE(receiver.ghstReplyDue(micros()));
+
+    uart.push(ghstRssi(rc, 100, 60, 5));   // Normal
+    receiver.update();
+    fake::advanceUs(500);
+    TEST_ASSERT_FALSE(receiver.ghstReplyDue(micros()));   // рано: Ghost ещё не слушает
+    fake::advanceUs(600);
+    TEST_ASSERT_TRUE(receiver.ghstReplyDue(micros()));
+    TEST_ASSERT_FALSE(receiver.ghstReplyDue(micros()));   // одно окно — один ответ
+
+    uart.push(ghstChannels(rc));
+    receiver.update();
+    fake::advanceUs(2500);
+    TEST_ASSERT_FALSE(receiver.ghstReplyDue(micros()));   // окно закрылось
+}
+
+// 115b: MSP с пульта (0x21 / 0x22) — в очередь takeMsp, каналы не трогает.
+void test_ghst_msp_frames_are_queued()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::GHST);
+    receiver.begin();
+    const std::string req = ghstFrame(0x21, std::string("\x30\x00\x65\x00\x00\x00\x00\x00\x00\x00", 10));
+    const std::string wr = ghstFrame(0x22, std::string("\x31\x01\xCA\x2A\x00\x00\x00\x00\x00\x00", 10));
+    uart.push(req + wr);
+    receiver.update();
+    uint8_t out[GhstParser::MAX_FRAME];
+    TEST_ASSERT_EQUAL_UINT8(14, receiver.takeMsp(out));
+    TEST_ASSERT_EQUAL_HEX8(0x21, out[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x65, out[5]);
+    TEST_ASSERT_EQUAL_UINT8(14, receiver.takeMsp(out));
+    TEST_ASSERT_EQUAL_HEX8(0x22, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(0, receiver.takeMsp(out));
+    TEST_ASSERT_EQUAL_UINT32(0, receiver.getGoodFrameCount());
 }
 
 // ------------------------------------------------------------
@@ -1199,6 +1268,9 @@ int main()
     RUN_TEST(test_ghst_scales_match_bf_table);
     RUN_TEST(test_ghst_waits_for_aux_frame_then_updates_all_channels);
     RUN_TEST(test_ghst_zero_link_quality_means_link_lost);
+    RUN_TEST(test_ghst_new_frame_types_0x30_decode_like_old);
+    RUN_TEST(test_ghst_reply_window_opens_after_frame_only_in_telemetry_modes);
+    RUN_TEST(test_ghst_msp_frames_are_queued);
     RUN_TEST(test_ghst_bad_crc_other_frames_and_garbage_are_skipped);
     RUN_TEST(test_ghst_frame_split_across_reads_is_assembled);
     RUN_TEST(test_fport_opens_inverted_uart_8n1_at_115200);

@@ -32,6 +32,7 @@
 #include "copter/CopterCli.h"
 #include "copter/CopterController.h"
 #include "copter/CrsfMsp.h"
+#include "copter/GhstTelemetry.h"
 #include "copter/CrsfTelemetry.h"
 #include "copter/RxTelemetry.h"
 #include "copter/Declination.h"
@@ -8542,6 +8543,154 @@ void test_crsf_msp_from_radio()
 
 namespace
 {
+    uint16_t g16(const uint8_t* p, size_t at) { return static_cast<uint16_t>(p[at] | p[at + 1] << 8); }
+    uint32_t g32(const uint8_t* p, size_t at) { return static_cast<uint32_t>(g16(p, at) | static_cast<uint32_t>(g16(p, at + 2)) << 16); }
+}
+
+// 115b: телеметрия GHST — кадры 0x89, длина 12, CRC по типу и данным; поля по описанию Ghost.
+void test_ghst_telemetry_frames()
+{
+    GhstTelemetryData d;
+    d.volts = 16.42f;
+    d.amps = 23.5f;
+    d.mahDrawn = 1234.0f;
+    d.armed = false;
+    uint8_t f[GhstTelemetry::MAX_FRAME];
+
+    TEST_ASSERT_EQUAL_UINT8(14, GhstTelemetry::build(0, d, f));
+    TEST_ASSERT_EQUAL_HEX8(ghst::ADDRESS_RX, f[0]);
+    TEST_ASSERT_EQUAL_UINT8(12, f[1]);
+    TEST_ASSERT_EQUAL_HEX8(ghst::FRAME_PACK, f[2]);
+    TEST_ASSERT_EQUAL_HEX8(crsfCrc(f + 2, 11), f[13]);
+    TEST_ASSERT_EQUAL_UINT16(1642, g16(f, 3));     // 10 мВ
+    TEST_ASSERT_EQUAL_UINT16(2350, g16(f, 5));     // 10 мА
+    TEST_ASSERT_EQUAL_UINT16(123, g16(f, 7));      // 10 мА·ч
+    TEST_ASSERT_EQUAL_HEX8(0x01, f[10]);            // DISARMED
+    d.armed = true;
+    d.cellVoltage = true;
+    d.cellVolts = 4.05f;
+    GhstTelemetry::build(0, d, f);
+    TEST_ASSERT_EQUAL_UINT16(405, g16(f, 3));
+    TEST_ASSERT_EQUAL_HEX8(0x00, f[10]);
+
+    // без координат GPS-кадров нет, без компаса и баро — курса/высоты тоже
+    TEST_ASSERT_EQUAL_UINT8(0, GhstTelemetry::build(1, d, f));
+    TEST_ASSERT_EQUAL_UINT8(0, GhstTelemetry::build(2, d, f));
+    TEST_ASSERT_EQUAL_UINT8(0, GhstTelemetry::build(3, d, f));
+    GhstTelemetry t;
+    for (int i = 0; i < 5; ++i)
+    {
+        TEST_ASSERT_EQUAL_UINT8(14, t.next(d, f));
+        TEST_ASSERT_EQUAL_HEX8(ghst::FRAME_PACK, f[2]);
+    }
+
+    d.gps = true;
+    d.latitude = 55.7558;
+    d.longitude = -37.6173;
+    d.altitudeM = 180.4f;
+    d.speedMs = 12.34f;
+    d.courseDeg = -90.0f;
+    d.satellites = 14;
+    d.homeSet = true;
+    d.homeDistM = 1234.0f;
+    d.homeBearingDeg = 271.6f;
+    GhstTelemetry::build(1, d, f);
+    TEST_ASSERT_EQUAL_HEX8(ghst::FRAME_GPS_PRIMARY, f[2]);
+    TEST_ASSERT_EQUAL_INT32(557558000, static_cast<int32_t>(g32(f, 3)));
+    TEST_ASSERT_EQUAL_INT32(-376173000, static_cast<int32_t>(g32(f, 7)));
+    TEST_ASSERT_EQUAL_INT16(180, static_cast<int16_t>(g16(f, 11)));
+    GhstTelemetry::build(2, d, f);
+    TEST_ASSERT_EQUAL_HEX8(ghst::FRAME_GPS_SECONDARY, f[2]);
+    TEST_ASSERT_EQUAL_UINT16(1234, g16(f, 3));     // см/с
+    TEST_ASSERT_EQUAL_UINT16(2700, g16(f, 5));     // −90° → 270.0
+    TEST_ASSERT_EQUAL_UINT8(14, f[7]);
+    TEST_ASSERT_EQUAL_UINT16(123, g16(f, 8));      // по 10 м
+    TEST_ASSERT_EQUAL_UINT16(272, g16(f, 10));
+    TEST_ASSERT_EQUAL_HEX8(0x03, f[12]);            // фикс + дом
+
+    d.hasMag = true;
+    d.hasBaro = true;
+    d.yawDeg = 359.96f;
+    d.heightM = -12.6f;
+    d.climbMs = 3.0f;                               // 300 см/с → предел байта 127
+    GhstTelemetry::build(3, d, f);
+    TEST_ASSERT_EQUAL_HEX8(ghst::FRAME_MAGBARO, f[2]);
+    TEST_ASSERT_EQUAL_UINT16(3599, g16(f, 3));
+    TEST_ASSERT_EQUAL_INT16(-13, static_cast<int16_t>(g16(f, 5)));
+    TEST_ASSERT_EQUAL_INT8(127, static_cast<int8_t>(f[7]));
+    TEST_ASSERT_EQUAL_HEX8(0x07, f[12]);
+    d.climbMs = -0.5f;
+    GhstTelemetry::build(3, d, f);
+    TEST_ASSERT_EQUAL_INT8(-50, static_cast<int8_t>(f[7]));
+
+    // по кругу: батарея, GPS-1, GPS-2, курс/высота
+    const uint8_t order[] = { ghst::FRAME_PACK, ghst::FRAME_GPS_PRIMARY, ghst::FRAME_GPS_SECONDARY, ghst::FRAME_MAGBARO };
+    GhstTelemetry t2;
+    for (int i = 0; i < 8; ++i)
+    {
+        t2.next(d, f);
+        TEST_ASSERT_EQUAL_HEX8(order[i % 4], f[2]);
+    }
+}
+
+// 115b: MSP по GHST — запрос кусками по 10 байт (0x21), ответ кадрами 0x28 по 6 байт.
+void test_ghst_msp_from_radio()
+{
+    MspBench m;
+    MspChunks core;
+    GhstMsp gh(core);
+    MspChunks& g = core;
+    msp::Writer w;
+    const auto frame = [](uint8_t type, const std::vector<uint8_t>& chunk) {
+        std::vector<uint8_t> f = { ghst::ADDRESS_FC, 12, type };
+        f.insert(f.end(), chunk.begin(), chunk.end());
+        f.resize(13, 0);
+        f.push_back(crsfCrc(f.data() + 2, 11));
+        return f;
+    };
+    const auto feed = [&](const std::vector<uint8_t>& f) { return gh.feed(f.data(), static_cast<uint8_t>(f.size())); };
+
+    // MSP_API_VERSION v1: состояние 0x30, размер 0, команда 1
+    TEST_ASSERT_TRUE(feed(frame(ghst::FRAME_MSP_REQ, { 0x30, 0, 1 })));
+    TEST_ASSERT_TRUE(g.wantsReply());
+    TEST_ASSERT_EQUAL_UINT16(1, g.request().cmd);
+    TEST_ASSERT_TRUE(m.msp.process(g.request(), w, m.nowMs));
+    g.reply(true, w.buf, w.length);
+
+    std::vector<uint8_t> msg, st;
+    uint8_t f[GhstMsp::MAX_FRAME];
+    uint8_t n;
+    while ((n = gh.next(f)) != 0)
+    {
+        TEST_ASSERT_EQUAL_UINT8(14, n);
+        TEST_ASSERT_EQUAL_HEX8(ghst::ADDRESS_RX, f[0]);
+        TEST_ASSERT_EQUAL_HEX8(ghst::FRAME_MSP_RESP, f[2]);
+        TEST_ASSERT_EQUAL_HEX8(crsfCrc(f + 2, 11), f[13]);
+        for (int i = 9; i < 13; ++i) TEST_ASSERT_EQUAL_HEX8(0, f[i]);   // после 6 байт куска — нули
+        st.push_back(f[3]);
+        msg.insert(msg.end(), f + 4, f + 9);
+    }
+    // ответ v1: размер 3, команда 1, 3 байта, xor = 6 байт → два куска по 5
+    TEST_ASSERT_EQUAL(2, static_cast<int>(st.size()));
+    TEST_ASSERT_EQUAL_HEX8(0x30, st[0] & 0xF0);
+    TEST_ASSERT_EQUAL_HEX8(0x20, st[1] & 0xF0);
+    TEST_ASSERT_EQUAL_UINT8((st[0] + 1) & 0x0F, st[1] & 0x0F);
+    TEST_ASSERT_EQUAL_UINT8(3, msg[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, msg[1]);
+    TEST_ASSERT_EQUAL_UINT8(46, msg[4]);
+    TEST_ASSERT_EQUAL_HEX8(3 ^ 1 ^ 0 ^ 1 ^ 46, msg[5]);
+
+    // запись (0x22) — без ответа; чужой адрес и чужой тип — мимо
+    TEST_ASSERT_TRUE(feed(frame(ghst::FRAME_MSP_WRITE, { 0x31, 0, 1 })));
+    TEST_ASSERT_FALSE(g.wantsReply());
+    std::vector<uint8_t> other = frame(ghst::FRAME_MSP_REQ, { 0x32, 0, 1 });
+    other[0] = 0x89;
+    TEST_ASSERT_FALSE(feed(other));
+    TEST_ASSERT_FALSE(feed(frame(0x10, { 0x33, 0, 1 })));
+}
+
+namespace
+{
     // Запрос MSP v2 с пульта одним куском (так шлёт наш Lua-скрипт) -> ответ (данные без заголовка v2).
     bool crsfMspV2(MspBench& m, CrsfMsp& c, uint16_t cmd, const std::vector<uint8_t>& data, std::vector<uint8_t>& out)
     {
@@ -12330,6 +12479,8 @@ int main()
     RUN_TEST(test_msp_beeper_config);
     RUN_TEST(test_msp_rx_config_provider_uses_bf_numbers);
     RUN_TEST(test_crsf_msp_from_radio);
+    RUN_TEST(test_ghst_telemetry_frames);
+    RUN_TEST(test_ghst_msp_from_radio);
     RUN_TEST(test_crsf_msp_param_by_name_and_tx_model);
     RUN_TEST(test_osd_menu_by_sticks);
     RUN_TEST(test_osd_menu_autopilot_page);

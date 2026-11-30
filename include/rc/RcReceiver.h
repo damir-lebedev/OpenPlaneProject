@@ -98,6 +98,7 @@ public:
         }
         portReady = portReady && halfOk;
         fportPollPending = false;
+        ghstWindowPending = false;
 
         lastFrameTime = micros();
     }
@@ -154,6 +155,11 @@ public:
                     break;
                 case Config::RxProtocol::GHST:
                     if (ghst.feed(value)) accept(ghst.values(), false);
+                    if (ghst.takeFrameEnd())
+                    {
+                        ghstWindowPending = true;
+                        ghstWindowUs = micros();
+                    }
                     break;
                 case Config::RxProtocol::FPORT:
                     if (fport.feed(value)) accept(fport.values(), fport.failsafe());
@@ -191,8 +197,25 @@ public:
         return true;
     }
 
+    // 115b · Телеметрия GHST: окно — 1–2 мс после целого кадра нам (Ghost
+    // сам переключает провод на приём). true — один раз на кадр, и только
+    // в режимах радио с обратным каналом (GhstParser::telemetryAllowed).
+    static constexpr uint32_t GHST_REPLY_MIN_US = 1000;
+    static constexpr uint32_t GHST_REPLY_MAX_US = 2000;
+
+    bool ghstReplyDue(uint32_t nowUs)
+    {
+        if (!ghstWindowPending) return false;
+        const uint32_t waited = nowUs - ghstWindowUs;
+        if (waited < GHST_REPLY_MIN_US) return false;
+        ghstWindowPending = false;
+        return waited <= GHST_REPLY_MAX_US && ghst.telemetryAllowed();
+    }
+
+    // MSP с пульта: CRSF 0x7A/0x7C или GHST 0x21/0x22 — кадр целиком.
     uint8_t takeMsp(uint8_t* out)
     {
+        if (protocol == Config::RxProtocol::GHST) return ghst.takeMsp(out);
         return protocol == Config::RxProtocol::CRSF ? crsf.takeMsp(out) : 0;
     }
 
@@ -296,6 +319,8 @@ private:
     bool lineChanged = false;
     bool fportPollPending = false;
     uint32_t fportPollUs = 0;
+    bool ghstWindowPending = false;
+    uint32_t ghstWindowUs = 0;
 
     void acceptSpektrum()
     {
