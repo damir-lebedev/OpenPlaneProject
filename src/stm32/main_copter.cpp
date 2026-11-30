@@ -244,6 +244,7 @@ static bool crsfTelemetryOn = false;
 // 115b: телеметрия и MSP по GHST — тем же проводом, в окне после кадра Ghost
 copter::GhstTelemetry ghstTelemetry;
 copter::GhstMsp ghstMsp(crsfMsp);   // буферы — у crsfMsp (протокол один)
+copter::FportMsp fportMsp(crsfMsp);
 static bool ghstTelemetryOn = false;
 static uint32_t lastGhstTlmMs = 0;
 // 119: телеметрия SmartPort / iBUS на своём UART (copter/RxTelemetry.h)
@@ -732,11 +733,13 @@ static void serviceRxTelemetry()
 }
 
 // 117: FPort спросил телеметрию — ответ тем же проводом через ~1 мс (окно 0.5–3 мс).
+// 115b: кусок ответа MSP — вне очереди, вместо датчика.
 static void replyFport()
 {
     if (!rcReceiver.fportReplyDue(micros())) return;
     uint8_t out[copter::SmartPortTelemetry::FPORT_MAX_FRAME];
-    const uint8_t n = smartPortTelemetry.fportReply(tlmData, out);
+    uint8_t n = fportMsp.next(out);
+    if (!n) n = smartPortTelemetry.fportReply(tlmData, out);
     if (n) board.rcUart().write(out, n);
 }
 
@@ -755,21 +758,25 @@ static void replyGhst()
     if (n) board.rcUart().write(out, n);
 }
 
-// MSP с пульта (CRSF 0x7A/0x7C, GHST 0x21/0x22): собрать запрос, ответить
-// через CopterMsp. Ответ уходит кусками вместо кадров телеметрии
-// (sendCrsfMsp, replyGhst).
+// MSP с пульта (CRSF 0x7A/0x7C, GHST 0x21/0x22, FPort 0x30/0x31): собрать
+// запрос, ответить через CopterMsp. Ответ уходит кусками вместо кадров
+// телеметрии (sendCrsfMsp, replyGhst, replyFport).
 static void pollCrsfMsp()
 {
     uint8_t frame[copter::CrsfMsp::MAX_FRAME];
     uint8_t n;
-    const bool ghost = rcReceiver.getProtocol() == Config::RxProtocol::GHST;
+    const Config::RxProtocol protocol = rcReceiver.getProtocol();
+    const bool ghost = protocol == Config::RxProtocol::GHST;
+    const bool fport = protocol == Config::RxProtocol::FPORT;
     copter::MspChunks& link = crsfMsp;
     while ((n = rcReceiver.takeMsp(frame)) != 0)
     {
-        if (!(ghost ? ghstMsp.feed(frame, n) : crsfMsp.feed(frame, n))) continue;
+        const bool ready = ghost ? ghstMsp.feed(frame, n) : fport ? fportMsp.feed(frame, n) : crsfMsp.feed(frame, n);
+        if (!ready) continue;
         msp::Writer w;
         const bool ok = copterConsole.mspHandler().process(link.request(), w, millis());
-        if (link.wantsReply() && (ghost ? ghstTelemetryOn : crsfTelemetryOn)) link.reply(ok, w.buf, w.length);
+        const bool canReply = ghost ? ghstTelemetryOn : fport ? true : crsfTelemetryOn;
+        if (link.wantsReply() && canReply) link.reply(ok, w.buf, w.length);
     }
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <string.h>
 
 #include "rc/Packed11.h"
 
@@ -17,7 +18,10 @@
 // (Packed11), флаги (бит 2 — кадр потерян, бит 3 — failsafe) и RSSI, %.
 // Кадр 0x01 (длина 8) — запрос телеметрии от приёмника: первичный байт
 // 0x00 (пусто) или 0x10 (данные) — приёмник ждёт ответ полётника в своё
-// окно (117: copter/RxTelemetry.h, fportReply); 0x30–0x32 — MSP (пока нет).
+// окно (117: copter/RxTelemetry.h, fportReply). Первичный байт 0x30/0x31 —
+// кусок MSP с пульта (115b: Lua-скрипты BF на EdgeTX): 6 байт после него —
+// байт состояния и данные, как у MSP по CRSF (copter::MspChunks); ответ —
+// кусками 0x32 в те же окна (copter/RxTelemetry.h, FportMsp).
 // Соседние кадры могут делить разделитель или идти с двумя подряд.
 // ============================================================
 
@@ -34,6 +38,12 @@ public:
     static constexpr uint8_t TYPE_TELEMETRY_REQUEST = 0x01;
     static constexpr uint8_t REQUEST_LENGTH = 0x08;
     static constexpr uint8_t MAX_FRAME = 32;             // длина + 25 + CRC с запасом
+    static constexpr uint8_t PRIM_DATA = 0x10;
+    static constexpr uint8_t PRIM_MSP_SPORT = 0x30;      // кусок MSP от пульта (так шлёт S.Port)
+    static constexpr uint8_t PRIM_MSP_FPORT = 0x31;      // то же, метка FPort
+    static constexpr uint8_t PRIM_MSP_REPLY = 0x32;      // кусок ответа полётника
+    static constexpr uint8_t MSP_CHUNK = 6;              // байт состояния + 5 данных
+    static constexpr uint8_t MSP_QUEUE = 4;
 
     FportParser()
     {
@@ -84,6 +94,15 @@ public:
         return r;
     }
 
+    // Кусок MSP с пульта (6 байт: состояние и данные) в out; 0 — нет.
+    uint8_t takeMsp(uint8_t* out)
+    {
+        if (mspHead == mspTail) return 0;
+        memcpy(out, mspChunks[mspTail], MSP_CHUNK);
+        mspTail = static_cast<uint8_t>((mspTail + 1) % MSP_QUEUE);
+        return MSP_CHUNK;
+    }
+
     // CRC FPort: 0xFF − сумма с переносом.
     static uint8_t crc(const uint8_t* data, uint8_t size)
     {
@@ -109,6 +128,8 @@ private:
     bool seen = false;
     bool polled = false;
     uint32_t bad = 0;
+    uint8_t mspChunks[MSP_QUEUE][MSP_CHUNK] = {};
+    uint8_t mspHead = 0, mspTail = 0;
 
     bool decode()
     {
@@ -122,7 +143,17 @@ private:
 
         if (frame[1] == TYPE_TELEMETRY_REQUEST && length == REQUEST_LENGTH)
         {
-            polled = frame[2] == 0x00 || frame[2] == 0x10;
+            const uint8_t prim = frame[2];
+            if (prim == PRIM_MSP_SPORT || prim == PRIM_MSP_FPORT)
+            {
+                const uint8_t next = static_cast<uint8_t>((mspHead + 1) % MSP_QUEUE);
+                if (next != mspTail)   // очередь полна — кусок пропал, MspChunks это заметит
+                {
+                    memcpy(mspChunks[mspHead], frame + 3, MSP_CHUNK);
+                    mspHead = next;
+                }
+            }
+            polled = prim == 0x00 || prim == PRIM_DATA || prim == PRIM_MSP_SPORT || prim == PRIM_MSP_FPORT;
             return false;
         }
         if (frame[1] != TYPE_CONTROL || length != CONTROL_LENGTH) return false;

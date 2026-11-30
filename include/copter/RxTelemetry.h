@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "copter/CrsfMsp.h"
 #include "copter/CrsfTelemetry.h"
 
 // ============================================================
@@ -331,6 +332,16 @@ namespace copter
             return stuff(raw, 10, out);
         }
 
+        // 115b · Кусок ответа MSP по FPort: [0x08][0x81][0x32] + 6 байт куска
+        // (состояние и данные, хвост — нули) + CRC, подмена 0x7E/0x7D — как выше.
+        static uint8_t fportMspFrame(const uint8_t* chunk, uint8_t* out)
+        {
+            uint8_t raw[10] = { 0x08, 0x81, 0x32 };
+            memcpy(raw + 3, chunk, 6);
+            raw[9] = sport::crc(raw, 9);
+            return stuff(raw, 10, out);
+        }
+
         // Кадр значения (с CRC и подменой байтов) в out — длина.
         static uint8_t frame(uint16_t id, uint32_t value, uint8_t* out)
         {
@@ -410,5 +421,37 @@ namespace copter
 
         bool afterStart = false;
         uint8_t turn = 0;
+    };
+
+    // 115b · MSP по FPort (Lua-скрипты BF на EdgeTX через R-XSR и др.): кусок
+    // запроса — 6 байт из кадра 0x01 с первичным 0x30/0x31 (FportParser::takeMsp),
+    // ответ — по куску в окно телеметрии вместо датчика (кадр 0x32). Разбор
+    // кусков — общий MspChunks; буферы чужие (склейка даёт тот же CrsfMsp:
+    // CRSF и FPort вместе не работают). Запросов «без ответа» здесь нет.
+    class FportMsp
+    {
+    public:
+        static constexpr uint8_t CHUNK = 6;
+
+        explicit FportMsp(MspChunks& chunks) : core(chunks) {}
+
+        MspChunks& chunks() { return core; }
+
+        bool feed(const uint8_t* chunk, uint8_t length)
+        {
+            if (length != CHUNK) return false;
+            return core.feedChunk(chunk, CHUNK, false);
+        }
+
+        // Кусок ответа — кадр FPort в out (FPORT_MAX_FRAME); 0 — нечего слать.
+        uint8_t next(uint8_t* out)
+        {
+            uint8_t chunk[CHUNK] = {};
+            if (!core.nextChunk(chunk, CHUNK)) return 0;
+            return SmartPortTelemetry::fportMspFrame(chunk, out);
+        }
+
+    private:
+        MspChunks& core;
     };
 }

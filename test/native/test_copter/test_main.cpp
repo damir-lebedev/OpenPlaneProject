@@ -4557,6 +4557,42 @@ void test_fport_telemetry_reply_frame()
     TEST_ASSERT_EQUAL_UINT8(34, out[5]);
 }
 
+// 115b · MSP по FPort: запрос v1 одним куском → ответ кадрами 0x32 по 6 байт
+// (состояние + 5 данных), хвост — нули, сумма с CRC — 0xFF; номера кусков идут подряд.
+void test_fport_msp_request_and_chunked_reply()
+{
+    MspChunks chunks;
+    FportMsp link(chunks);
+    const uint8_t wrong[5] = { 0x30, 0, 1, 0, 0 };
+    TEST_ASSERT_FALSE(link.feed(wrong, 5));
+    const uint8_t req[6] = { 0x30, 0x00, 0x01, 0x01, 0, 0 };   // v1, размер 0, MSP_API_VERSION, xor
+    TEST_ASSERT_TRUE(link.feed(req, 6));
+    TEST_ASSERT_EQUAL_UINT16(1, chunks.request().cmd);
+    TEST_ASSERT_TRUE(chunks.wantsReply());
+
+    const uint8_t data[7] = { 0, 1, 46, 0x7E, 4, 5, 6 };
+    chunks.reply(true, data, sizeof data);   // 2 + 7 + xor = 10 байт → 2 куска
+    uint8_t out[SmartPortTelemetry::FPORT_MAX_FRAME];
+    uint8_t n = link.next(out);
+    TEST_ASSERT_EQUAL_UINT8(10, n);
+    TEST_ASSERT_EQUAL_HEX8(0x08, out[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x81, out[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x32, out[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x30, out[3]);   // начало, v1, номер 0
+    TEST_ASSERT_EQUAL_UINT8(7, out[4]);     // размер
+    TEST_ASSERT_EQUAL_UINT8(1, out[5]);     // команда
+    TEST_ASSERT_EQUAL_UINT8(46, out[8]);
+    TEST_ASSERT_EQUAL_UINT8(0, sport::crc(out, 10));
+
+    n = link.next(out);
+    TEST_ASSERT_TRUE(n >= 11);              // 0x7E внутри — парой
+    TEST_ASSERT_EQUAL_HEX8(0x21, out[3]);   // продолжение, номер 1
+    TEST_ASSERT_EQUAL_HEX8(0x7D, out[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x5E, out[5]);
+    TEST_ASSERT_EQUAL_UINT8(4, out[6]);
+    TEST_ASSERT_EQUAL_UINT8(0, link.next(out));
+}
+
 // 119 · SmartPort: отвечаем только на номер 0x1B, значения по кругу, CRC и подмена 0x7E/0x7D.
 void test_smartport_telemetry_answers_poll()
 {
@@ -12410,6 +12446,7 @@ int main()
     RUN_TEST(test_ibus_telemetry_answers_poll);
     RUN_TEST(test_smartport_telemetry_answers_poll);
     RUN_TEST(test_fport_telemetry_reply_frame);
+    RUN_TEST(test_fport_msp_request_and_chunked_reply);
     RUN_TEST(test_cli_serial_ports_like_betaflight);
     RUN_TEST(test_rxfail_table_like_betaflight);
     RUN_TEST(test_rx_input_rxfail_values);

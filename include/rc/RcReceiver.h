@@ -212,10 +212,12 @@ public:
         return waited <= GHST_REPLY_MAX_US && ghst.telemetryAllowed();
     }
 
-    // MSP с пульта: CRSF 0x7A/0x7C или GHST 0x21/0x22 — кадр целиком.
+    // MSP с пульта: CRSF 0x7A/0x7C или GHST 0x21/0x22 — кадр целиком;
+    // FPort 0x30/0x31 — только кусок (6 байт).
     uint8_t takeMsp(uint8_t* out)
     {
         if (protocol == Config::RxProtocol::GHST) return ghst.takeMsp(out);
+        if (protocol == Config::RxProtocol::FPORT) return fport.takeMsp(out);
         return protocol == Config::RxProtocol::CRSF ? crsf.takeMsp(out) : 0;
     }
 

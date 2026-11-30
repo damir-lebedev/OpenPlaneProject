@@ -957,6 +957,38 @@ void test_fport_bad_crc_telemetry_request_and_shared_delimiters()
     TEST_ASSERT_EQUAL_UINT16(1752, receiver.getState().get(Channels::ELEVATOR));
 }
 
+// 115b · MSP по FPort: кадр 0x01 с первичным 0x30/0x31 — кусок MSP (6 байт)
+// в очередь и окно ответа; 0x7E внутри куска — парой; лишние куски не ломают очередь.
+void test_fport_msp_chunks_are_queued_and_open_reply_window()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::FPORT);
+    receiver.begin();
+
+    uart.push(fportFrame(0x01, std::string("\x30\x31\x00\x01\x7E\x00\x00", 7)) +
+              fportFrame(0x01, std::string("\x31\x22\x00\x00\x00\x00\x00", 7)) +
+              fportFrame(0x01, std::string("\x10\x00\x00\x00\x00\x00\x00", 7)));
+    receiver.update();
+
+    uint8_t out[8] = {};
+    TEST_ASSERT_EQUAL_UINT8(FportParser::MSP_CHUNK, receiver.takeMsp(out));
+    TEST_ASSERT_EQUAL_HEX8(0x31, out[0]);   // начало, версия 1, номер 1
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[2]);   // команда MSP_API_VERSION
+    TEST_ASSERT_EQUAL_HEX8(0x7E, out[3]);   // из пары 0x7D 0x5E
+    TEST_ASSERT_EQUAL_UINT8(FportParser::MSP_CHUNK, receiver.takeMsp(out));
+    TEST_ASSERT_EQUAL_HEX8(0x22, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(0, receiver.takeMsp(out));   // 0x10 — не MSP
+
+    FportParser parser;
+    const std::string chunk = fportFrame(0x01, std::string("\x30\x30\x00\x01\x00\x00\x00", 7));
+    for (int i = 0; i < 6; ++i)
+        for (char c : chunk) parser.feed(static_cast<uint8_t>(c));
+    TEST_ASSERT_TRUE(parser.takeTelemetryRequest());   // на MSP приёмник тоже ждёт ответ
+    uint8_t n = 0;
+    while (parser.takeMsp(out)) ++n;
+    TEST_ASSERT_EQUAL_UINT8(FportParser::MSP_QUEUE - 1, n);   // очередь полна — лишнее отброшено
+}
+
 // 117 · Линия приёмника: родная полярность протокола, serialrx_inverted —
 // наоборот; чем инвертировать — UART сам, ножка инвертора F405 или никак.
 void test_rx_line_format_follows_protocol_and_inverted_setting()
@@ -1044,9 +1076,13 @@ void test_fport_telemetry_request_opens_reply_window()
     fake::advanceUs(3500);
     TEST_ASSERT_FALSE(receiver.fportReplyDue(micros()));
 
-    // запрос MSP (0x30) и битый запрос — не телеметрия
+    // кусок MSP (0x30, 115b) — тоже окно ответа; битый запрос и чужой первичный — нет
     uart.push(fportFrame(FportParser::TYPE_TELEMETRY_REQUEST, std::string("\x30\x00\x00\x00\x00\x00\x00", 7)));
+    receiver.update();
+    fake::advanceUs(1000);
+    TEST_ASSERT_TRUE(receiver.fportReplyDue(micros()));
     uart.push(fportFrame(FportParser::TYPE_TELEMETRY_REQUEST, std::string("\x00\x00\x00\x00\x00\x00\x00", 7), true));
+    uart.push(fportFrame(FportParser::TYPE_TELEMETRY_REQUEST, std::string("\x20\x00\x00\x00\x00\x00\x00", 7)));
     receiver.update();
     fake::advanceUs(1000);
     TEST_ASSERT_FALSE(receiver.fportReplyDue(micros()));
@@ -1278,6 +1314,7 @@ int main()
     RUN_TEST(test_fport_decodes_channels_rssi_and_stuffed_bytes);
     RUN_TEST(test_fport_failsafe_flag_means_link_lost);
     RUN_TEST(test_fport_bad_crc_telemetry_request_and_shared_delimiters);
+    RUN_TEST(test_fport_msp_chunks_are_queued_and_open_reply_window);
     RUN_TEST(test_fport_frame_split_across_reads_is_assembled);
     RUN_TEST(test_rx_line_format_follows_protocol_and_inverted_setting);
     RUN_TEST(test_receiver_applies_inverted_and_half_duplex_line);
