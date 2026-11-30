@@ -60,6 +60,9 @@
 #include "copter/StickCommands.h"
 #include "copter/Vtx.h"
 #include "copter/EscSensor.h"
+#include "copter/EscPassthrough.h"
+#include <algorithm>
+#include <deque>
 
 using namespace copter;
 
@@ -12351,6 +12354,421 @@ void test_gyro_hardware_lpf_delay_in_loop_model()
     p.setGyroChipFilter(nullptr);
 }
 
+// ---- 094 · ESC passthrough: 4-way interface и загрузчик BLHeli ----
+namespace
+{
+    namespace e4 = copter::esc4way;
+
+    // Поддельный загрузчик BLHeli на регуляторе: флеш, EEPROM (Atmel), ответы по протоколу.
+    struct FakeBlEsc
+    {
+        uint16_t signature = 0xE8B2;   // EFM8BB2 (BLHeli_S, Bluejay)
+        std::vector<uint8_t> flash = std::vector<uint8_t>(0x10000, 0x00);
+        std::vector<uint8_t> eeprom = std::vector<uint8_t>(512, 0x00);
+        bool silent = false;           // нет регулятора на ножке
+        bool connected = false;
+        bool ran = false;              // RUN: ушёл в свою прошивку
+        bool corruptRead = false;      // портит байт ответа на чтение
+        uint16_t address = 0;
+        uint16_t bufferLength = 0;
+        bool awaitBuffer = false;
+        std::vector<uint8_t> buffer;
+        std::vector<uint8_t> commands;   // первые байты принятых команд
+        bool arm() const { return e4::modeForSignature(signature) == e4::MODE_ARM_BLB; }
+        bool atmel() const { return e4::modeForSignature(signature) == e4::MODE_ATM_BLB; }
+    };
+
+    struct FakeEscWire : e4::IOneWire
+    {
+        std::vector<FakeBlEsc> escs;
+        int current = -1;
+        std::deque<uint8_t> rx;
+
+        uint8_t count() const override { return static_cast<uint8_t>(escs.size()); }
+        bool select(uint8_t esc) override
+        {
+            current = esc;
+            rx.clear();
+            return true;
+        }
+        int16_t receive(uint32_t) override
+        {
+            if (rx.empty()) return -1;
+            const uint8_t b = rx.front();
+            rx.pop_front();
+            return b;
+        }
+        void reply(uint8_t b) { rx.push_back(b); }
+
+        void send(const uint8_t* d, uint16_t n) override
+        {
+            if (current < 0) return;
+            FakeBlEsc& e = escs[static_cast<size_t>(current)];
+            if (e.silent || n < 2) return;
+            // приветствие: … 0x0D «BLHeli» CRC(«BLHeli»)
+            if (n >= 9 && d[n - 9] == 0x0D && memcmp(d + n - 8, "BLHeli", 6) == 0)
+            {
+                uint16_t crc = 0;
+                for (int i = 0; i < 6; ++i) crc = e4::crcBoot(crc, d[n - 8 + i]);
+                if (static_cast<uint16_t>(d[n - 2] | d[n - 1] << 8) != crc) return;
+                e.connected = true;
+                e.ran = false;
+                for (uint8_t b : { uint8_t('4'), uint8_t('7'), uint8_t('1'), uint8_t('d'), uint8_t(e.signature >> 8),
+                                   uint8_t(e.signature & 0xFF), uint8_t(6), uint8_t(4), uint8_t(e4::bl::SUCCESS) })
+                    reply(b);
+                return;
+            }
+            if (!e.connected) return;
+            uint16_t crc = 0;
+            for (uint16_t i = 0; i + 2 < n; ++i) crc = e4::crcBoot(crc, d[i]);
+            if (static_cast<uint16_t>(d[n - 2] | d[n - 1] << 8) != crc)
+            {
+                reply(e4::bl::ERROR_CRC);
+                return;
+            }
+            if (e.awaitBuffer)
+            {
+                e.awaitBuffer = false;
+                e.buffer.assign(d, d + n - 2);
+                reply(e.buffer.size() == e.bufferLength ? e4::bl::SUCCESS : e4::bl::ERROR_COMMAND);
+                return;
+            }
+            e.commands.push_back(d[0]);
+            const uint16_t pageSize = e.arm() ? 1024 : 512;
+            switch (d[0])
+            {
+                case e4::bl::SET_ADDRESS:
+                    e.address = static_cast<uint16_t>(d[2] << 8 | d[3]);
+                    reply(e4::bl::SUCCESS);
+                    break;
+                case e4::bl::SET_BUFFER:
+                    e.bufferLength = static_cast<uint16_t>(d[2] << 8 | d[3]);
+                    e.awaitBuffer = true;   // молча
+                    break;
+                case e4::bl::READ_FLASH_SIL:
+                case e4::bl::READ_FLASH_ATM:
+                case 0x04:
+                {
+                    // 0x04: у ARM — сверка, у Atmel — чтение EEPROM
+                    if (d[0] == 0x04 && e.arm())
+                    {
+                        const bool same = std::equal(e.buffer.begin(), e.buffer.end(), e.flash.begin() + e.address);
+                        reply(same ? e4::bl::SUCCESS : e4::bl::ERROR_VERIFY);
+                        break;
+                    }
+                    if ((d[0] == e4::bl::READ_FLASH_ATM || d[0] == 0x04) != e.atmel())
+                    {
+                        reply(e4::bl::ERROR_COMMAND);
+                        break;
+                    }
+                    const std::vector<uint8_t>& mem = d[0] == 0x04 ? e.eeprom : e.flash;
+                    const uint16_t count = d[1] ? d[1] : 256;
+                    uint16_t c = 0;
+                    for (uint16_t i = 0; i < count; ++i)
+                    {
+                        uint8_t b = mem[(e.address + i) % mem.size()];
+                        c = e4::crcBoot(c, b);
+                        if (e.corruptRead && i == 3) b ^= 0x10;
+                        reply(b);
+                    }
+                    reply(static_cast<uint8_t>(c & 0xFF));
+                    reply(static_cast<uint8_t>(c >> 8));
+                    reply(e4::bl::SUCCESS);
+                    break;
+                }
+                case e4::bl::PROG_FLASH:
+                    std::copy(e.buffer.begin(), e.buffer.end(), e.flash.begin() + e.address);
+                    reply(e4::bl::SUCCESS);
+                    break;
+                case e4::bl::PROG_EEPROM:
+                    if (!e.atmel())
+                    {
+                        reply(e4::bl::ERROR_COMMAND);
+                        break;
+                    }
+                    std::copy(e.buffer.begin(), e.buffer.end(), e.eeprom.begin() + e.address);
+                    reply(e4::bl::SUCCESS);
+                    break;
+                case e4::bl::ERASE_FLASH:
+                    std::fill(e.flash.begin() + e.address, e.flash.begin() + e.address + pageSize, 0xFF);
+                    reply(e4::bl::SUCCESS);
+                    break;
+                case e4::bl::RUN:
+                    e.connected = false;
+                    e.ran = true;
+                    break;
+                default:   // KEEP_ALIVE и неизвестные
+                    reply(e4::bl::ERROR_COMMAND);
+                    break;
+            }
+        }
+    };
+
+    // Кадр 4-way от компьютера: 0x2F cmd addrH addrL len params CRC16 XMODEM (старший первым).
+    std::vector<uint8_t> fourWayFrame(uint8_t cmd, uint16_t addr, std::vector<uint8_t> params = { 0 })
+    {
+        std::vector<uint8_t> f = { e4::PC_ESCAPE, cmd, uint8_t(addr >> 8), uint8_t(addr & 0xFF), uint8_t(params.size() & 0xFF) };
+        f.insert(f.end(), params.begin(), params.end());
+        uint16_t crc = 0;
+        for (uint8_t b : f) crc = e4::crcXmodem(crc, b);
+        f.push_back(uint8_t(crc >> 8));
+        f.push_back(uint8_t(crc & 0xFF));
+        return f;
+    }
+
+    struct FourWayReply
+    {
+        uint8_t cmd = 0;
+        uint16_t addr = 0;
+        std::vector<uint8_t> params;
+        uint8_t ack = 0xFF;
+    };
+
+    // Отправить кадр, разобрать и проверить ответ (0x2E, длина, CRC).
+    FourWayReply fourWayAsk(e4::FourWay& fw, const std::vector<uint8_t>& frame)
+    {
+        for (size_t i = 0; i + 1 < frame.size(); ++i) TEST_ASSERT_FALSE(fw.feed(frame[i]));
+        TEST_ASSERT_TRUE(fw.feed(frame.back()));
+        const uint8_t* r = fw.reply();
+        const size_t n = fw.replyLength();
+        TEST_ASSERT_TRUE(n >= 9);
+        TEST_ASSERT_EQUAL_HEX8(e4::FC_ESCAPE, r[0]);
+        const size_t len = r[4] ? r[4] : 256;
+        TEST_ASSERT_EQUAL_UINT32(5 + len + 3, n);
+        uint16_t crc = 0;
+        for (size_t i = 0; i < n - 2; ++i) crc = e4::crcXmodem(crc, r[i]);
+        TEST_ASSERT_EQUAL_HEX16(crc, static_cast<uint16_t>(r[n - 2] << 8 | r[n - 1]));
+        FourWayReply out;
+        out.cmd = r[1];
+        out.addr = static_cast<uint16_t>(r[2] << 8 | r[3]);
+        out.params.assign(r + 5, r + 5 + len);
+        out.ack = r[5 + len];
+        return out;
+    }
+    FourWayReply fourWayAsk(e4::FourWay& fw, uint8_t cmd, uint16_t addr = 0, std::vector<uint8_t> params = { 0 })
+    {
+        return fourWayAsk(fw, fourWayFrame(cmd, addr, params));
+    }
+}
+
+// CRC обоих протоколов, приветствие загрузчика (известная константа F4 7D), режим по подписи.
+void test_esc4way_crc_hello_and_modes()
+{
+    uint16_t crc = 0;
+    for (char c : std::string("123456789")) crc = e4::crcXmodem(crc, static_cast<uint8_t>(c));
+    TEST_ASSERT_EQUAL_HEX16(0x31C3, crc);   // CRC-16/XMODEM
+    crc = 0;
+    for (char c : std::string("123456789")) crc = e4::crcBoot(crc, static_cast<uint8_t>(c));
+    TEST_ASSERT_EQUAL_HEX16(0xBB3D, crc);   // CRC-16/ARC
+
+    uint8_t h[e4::BlBootloader::HELLO_ZEROS + 9];
+    e4::BlBootloader::hello(h);
+    TEST_ASSERT_EQUAL_HEX8(0, h[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x0D, h[e4::BlBootloader::HELLO_ZEROS]);
+    TEST_ASSERT_EQUAL_MEMORY("BLHeli", h + e4::BlBootloader::HELLO_ZEROS + 1, 6);
+    TEST_ASSERT_EQUAL_HEX8(0xF4, h[sizeof(h) - 2]);
+    TEST_ASSERT_EQUAL_HEX8(0x7D, h[sizeof(h) - 1]);
+
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_SIL_BLB, e4::modeForSignature(0xE8B2));   // EFM8BB2
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_SIL_BLB, e4::modeForSignature(0xF330));   // C8051F330
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_ATM_BLB, e4::modeForSignature(0x9307));   // ATmega8
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_ARM_BLB, e4::modeForSignature(0x1F06));   // AM32 / BLHeli_32
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_NONE, e4::modeForSignature(0));
+}
+
+// Сеанс как у ESC Configurator с BLHeli_S: имя, версии, подключение к ESC 2,
+// чтение настроек, запись, стирание страницы, сброс, выход.
+void test_esc4way_session_silabs()
+{
+    FakeEscWire wire;
+    wire.escs.resize(2);
+    for (size_t i = 0; i < 0x70; ++i) wire.escs[1].flash[0x1A00 + i] = static_cast<uint8_t>(i * 3);
+    e4::FourWay fw(wire);
+
+    FourWayReply r = fourWayAsk(fw, e4::cmd::GET_NAME);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_STRING_LEN("m4wFCIntf", reinterpret_cast<const char*>(r.params.data()), 9);
+    TEST_ASSERT_EQUAL_UINT32(9, r.params.size());
+    r = fourWayAsk(fw, e4::cmd::PROTOCOL_GET_VERSION);
+    TEST_ASSERT_EQUAL_UINT8(e4::PROTOCOL_VERSION, r.params[0]);
+    r = fourWayAsk(fw, e4::cmd::GET_VERSION);
+    TEST_ASSERT_EQUAL_UINT32(2, r.params.size());
+    TEST_ASSERT_EQUAL_UINT8(200, r.params[0]);
+    r = fourWayAsk(fw, e4::cmd::TEST_ALIVE);   // никто не подключён — ок
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+
+    // подключение: подпись младшим первым, вход, режим SiLabs
+    r = fourWayAsk(fw, e4::cmd::DEVICE_INIT_FLASH, 0, { 1 });
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_UINT32(4, r.params.size());
+    TEST_ASSERT_EQUAL_HEX8(0xB2, r.params[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xE8, r.params[1]);
+    TEST_ASSERT_EQUAL_UINT8('d', r.params[2]);
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_SIL_BLB, r.params[3]);
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_SIL_BLB, fw.mode());
+
+    // чтение настроек (0x1A00, 0x70 байт) — с адресом в ответе
+    r = fourWayAsk(fw, e4::cmd::DEVICE_READ, 0x1A00, { 0x70 });
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_HEX16(0x1A00, r.addr);
+    TEST_ASSERT_EQUAL_UINT32(0x70, r.params.size());
+    TEST_ASSERT_EQUAL_MEMORY(&wire.escs[1].flash[0x1A00], r.params.data(), 0x70);
+    // 256 байт: длина 0
+    r = fourWayAsk(fw, e4::cmd::DEVICE_READ, 0x0000, { 0 });
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_UINT32(256, r.params.size());
+
+    // стирание страницы 13 (13 × 512 = 0x1A00) и запись 16 байт — только у ESC 2
+    r = fourWayAsk(fw, e4::cmd::DEVICE_PAGE_ERASE, 0, { 13 });
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, wire.escs[1].flash[0x1A00]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, wire.escs[1].flash[0x1BFF]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, wire.escs[1].flash[0x1C00]);
+    std::vector<uint8_t> data(16);
+    for (size_t i = 0; i < data.size(); ++i) data[i] = static_cast<uint8_t>(0xA0 + i);
+    r = fourWayAsk(fw, e4::cmd::DEVICE_WRITE, 0x1A00, data);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_MEMORY(data.data(), &wire.escs[1].flash[0x1A00], 16);
+    TEST_ASSERT_EQUAL_HEX8(0x00, wire.escs[0].flash[0x1A00]);
+    // запись 256 байт: длина 0 в кадре
+    std::vector<uint8_t> big(256, 0x5A);
+    r = fourWayAsk(fw, e4::cmd::DEVICE_WRITE, 0x0400, big);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_HEX8(0x5A, wire.escs[1].flash[0x04FF]);
+
+    // жив (keep alive), у SiLabs нет сверки и EEPROM
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::TEST_ALIVE).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_CMD, fourWayAsk(fw, e4::cmd::DEVICE_VERIFY, 0, data).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_CMD, fourWayAsk(fw, e4::cmd::DEVICE_READ_EEPROM, 0, { 16 }).ack);
+
+    // сброс: регулятор запускает прошивку; выход — флаг перезагрузки
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::DEVICE_RESET, 0, { 1 }).ack);
+    TEST_ASSERT_TRUE(wire.escs[1].ran);
+    TEST_ASSERT_FALSE(wire.escs[0].ran);
+    TEST_ASSERT_FALSE(fw.exitRequested());
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::EXIT).ack);
+    TEST_ASSERT_TRUE(fw.exitRequested());
+}
+
+// Ошибки: CRC кадра, нет такого мотора, регулятор молчит, мусор между кадрами,
+// неизвестная команда, плохой режим, чтение без подключения, порченый ответ.
+void test_esc4way_errors()
+{
+    FakeEscWire wire;
+    wire.escs.resize(2);
+    wire.escs[0].silent = true;
+    e4::FourWay fw(wire);
+
+    std::vector<uint8_t> bad = fourWayFrame(e4::cmd::TEST_ALIVE, 0);
+    bad.back() ^= 1;
+    FourWayReply r = fourWayAsk(fw, bad);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_CRC, r.ack);
+    TEST_ASSERT_EQUAL_UINT32(1, fw.crcErrors);
+
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_CHANNEL, fourWayAsk(fw, e4::cmd::DEVICE_INIT_FLASH, 0, { 4 }).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::D_GENERAL_ERROR, fourWayAsk(fw, e4::cmd::DEVICE_INIT_FLASH, 0, { 0 }).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_NONE, fw.mode());
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_CMD, fourWayAsk(fw, e4::cmd::DEVICE_READ, 0, { 16 }).ack);
+
+    // мусор до кадра — пропускается
+    for (uint8_t b : { 0x00, 0x24, 0x4D }) TEST_ASSERT_FALSE(fw.feed(b));
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::PROTOCOL_GET_VERSION).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_CMD, fourWayAsk(fw, e4::cmd::DEVICE_ERASE_ALL).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_CMD, fourWayAsk(fw, 0x55).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_PARAM, fourWayAsk(fw, e4::cmd::SET_MODE, 0, { 7 }).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::SET_MODE, 0, { e4::MODE_SIL_BLB }).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_SIL_BLB, fw.mode());
+
+    // порченый байт в ответе регулятора — CRC не сошлась, ошибка
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::DEVICE_INIT_FLASH, 0, { 1 }).ack);
+    wire.escs[1].corruptRead = true;
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::D_GENERAL_ERROR, fourWayAsk(fw, e4::cmd::DEVICE_READ, 0x1A00, { 16 }).ack);
+    wire.escs[1].corruptRead = false;
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::DEVICE_READ, 0x1A00, { 16 }).ack);
+    // регулятор пропал — TEST_ALIVE с ошибкой
+    wire.escs[1].silent = true;
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::D_GENERAL_ERROR, fourWayAsk(fw, e4::cmd::TEST_ALIVE).ack);
+    TEST_ASSERT_FALSE(fw.exitRequested());
+}
+
+// ARM (AM32/BLHeli_32): страница 1024, сверка; Atmel: своя команда чтения, EEPROM.
+void test_esc4way_arm_and_atmel()
+{
+    FakeEscWire wire;
+    wire.escs.resize(2);
+    wire.escs[0].signature = 0x1F06;
+    wire.escs[1].signature = 0x9307;
+    e4::FourWay fw(wire);
+
+    FourWayReply r = fourWayAsk(fw, e4::cmd::DEVICE_INIT_FLASH, 0, { 0 });
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_ARM_BLB, r.params[3]);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::DEVICE_PAGE_ERASE, 0, { 3 }).ack);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, wire.escs[0].flash[0x0C00]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, wire.escs[0].flash[0x0FFF]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, wire.escs[0].flash[0x1000]);
+    std::vector<uint8_t> data = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::DEVICE_WRITE, 0x0C00, data).ack);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::DEVICE_VERIFY, 0x0C00, data).ack);
+    data[7] = 9;
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_VERIFY_ERROR, fourWayAsk(fw, e4::cmd::DEVICE_VERIFY, 0x0C00, data).ack);
+    r = fourWayAsk(fw, e4::cmd::DEVICE_READ, 0x0C00, { 8 });
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_UINT8(8, r.params[7]);
+
+    r = fourWayAsk(fw, e4::cmd::DEVICE_INIT_FLASH, 0, { 1 });
+    TEST_ASSERT_EQUAL_UINT8(e4::MODE_ATM_BLB, r.params[3]);
+    wire.escs[1].flash[0x10] = 0x42;
+    r = fourWayAsk(fw, e4::cmd::DEVICE_READ, 0x0010, { 1 });   // READ_FLASH_ATM — иначе фейк ответит ошибкой
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_HEX8(0x42, r.params[0]);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, fourWayAsk(fw, e4::cmd::DEVICE_WRITE_EEPROM, 0x0020, { 7, 8, 9 }).ack);
+    r = fourWayAsk(fw, e4::cmd::DEVICE_READ_EEPROM, 0x0020, { 3 });
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::OK, r.ack);
+    TEST_ASSERT_EQUAL_UINT8(9, r.params[2]);
+    TEST_ASSERT_EQUAL_UINT8(e4::ack::I_INVALID_CMD, fourWayAsk(fw, e4::cmd::DEVICE_PAGE_ERASE, 0, { 1 }).ack);
+}
+
+// MSP_SET_PASSTHROUGH: ответ — число моторов, порт уходит под 4-way; не с очков,
+// не при ARM, не «последовательный порт насквозь».
+void test_msp_set_passthrough()
+{
+    MspBench m;
+    std::vector<uint8_t> p;
+    const uint8_t motors = m.bench.ctl.getTune().frame.count;
+    TEST_ASSERT_TRUE(motors > 0);
+    TEST_ASSERT_TRUE(m.ask(245, {}, p));
+    TEST_ASSERT_EQUAL_UINT32(1, p.size());
+    TEST_ASSERT_EQUAL_UINT8(motors, p[0]);
+    TEST_ASSERT_TRUE(m.msp.takePassthrough());
+    TEST_ASSERT_FALSE(m.msp.takePassthrough());
+    TEST_ASSERT_TRUE(m.ask(245, { 0xFF, 0 }, p));
+    TEST_ASSERT_EQUAL_UINT8(motors, p[0]);
+    TEST_ASSERT_TRUE(m.msp.takePassthrough());
+
+    TEST_ASSERT_TRUE(m.ask(245, { 0xFE, 2 }, p));   // порт насквозь — нет
+    TEST_ASSERT_EQUAL_UINT8(0, p[0]);
+    TEST_ASSERT_FALSE(m.msp.takePassthrough());
+
+    m.fromDevice = true;   // очки
+    TEST_ASSERT_TRUE(m.ask(245, {}, p));
+    TEST_ASSERT_EQUAL_UINT8(0, p[0]);
+    TEST_ASSERT_FALSE(m.msp.takePassthrough());
+    m.fromDevice = false;
+
+    // через CRSF (process без handle) — нет
+    msp::Parser crsf;
+    for (uint8_t b : mspRequest(245)) crsf.feed(b);
+    msp::Writer w;
+    TEST_ASSERT_TRUE(m.msp.process(crsf, w, m.nowMs));
+    TEST_ASSERT_EQUAL_UINT8(0, w.buf[0]);
+    TEST_ASSERT_FALSE(m.msp.takePassthrough());
+
+    TEST_ASSERT_TRUE(m.bench.armAfterBoot());
+    TEST_ASSERT_TRUE(m.ask(245, {}, p));
+    TEST_ASSERT_EQUAL_UINT8(0, p[0]);
+    TEST_ASSERT_FALSE(m.msp.takePassthrough());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -12609,5 +13027,10 @@ int main()
     RUN_TEST(test_esc_sensor_frame_crc_and_resync);
     RUN_TEST(test_esc_sensor_polls_motors_in_turn);
     RUN_TEST(test_battery_from_esc_sensor);
+    RUN_TEST(test_esc4way_crc_hello_and_modes);
+    RUN_TEST(test_esc4way_session_silabs);
+    RUN_TEST(test_esc4way_errors);
+    RUN_TEST(test_esc4way_arm_and_atmel);
+    RUN_TEST(test_msp_set_passthrough);
     return UNITY_END();
 }

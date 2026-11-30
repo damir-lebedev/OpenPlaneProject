@@ -91,6 +91,8 @@ public:
     }
     // MSP_REBOOT 0 — перезагрузка платы.
     void setRebootHook(void (*hook)()) { rebootHook = hook; }
+    // ESC passthrough (MSP_SET_PASSTHROUGH): склейка забирает порт под 4-way и не возвращается (094).
+    void setPassthroughHook(void (*hook)(Stream&)) { passthroughHook = hook; }
 
     // CliPort: вывод CLI — в этот же порт.
     void write(const char* text) override { io.print(text); }
@@ -465,6 +467,11 @@ private:
             if (mode == 1 && bootloaderHook) bootloaderHook();
             else if (mode == 0 && rebootHook) rebootHook();
         }
+        if (msp.takePassthrough() && passthroughHook)
+        {
+            io.flush();
+            passthroughHook(io);
+        }
     }
 
     void handle(char key)
@@ -810,6 +817,7 @@ private:
     copter::CopterMsp msp;
     msp::Parser mspParser;
     void (*rebootHook)() = nullptr;
+    void (*passthroughHook)(Stream&) = nullptr;
     static constexpr uint32_t DRAIN_AFTER_CLI_MS = 500;
     uint32_t drainUntilMs = 0;
     const copter::VtxController* vtx = nullptr;

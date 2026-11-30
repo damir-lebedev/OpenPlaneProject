@@ -58,6 +58,9 @@
 #include "hal/stm32/Stm32SpiBus.h"
 #include "hal/stm32/Stm32TelemetryPort.h"
 #include "hal/stm32/Stm32EscSensorPort.h"
+#if defined(STM32H7xx) || defined(STM32F4xx)
+#include "hal/stm32/Stm32EscOneWire.h"
+#endif
 #include "copter/EscSensor.h"
 #include "hal/stm32/Stm32VtxPort.h"
 #include "rc/RcReceiver.h"
@@ -2023,6 +2026,33 @@ static void printDshotDiag()
                       (unsigned long)((port->AFR[pin >> 3] >> (4u * (pin & 7u))) & 15u));
     }
 }
+
+// ESC passthrough (094, copter/EscPassthrough.h): конфигуратор прислал
+// MSP_SET_PASSTHROUGH — моторы стоп, их ножки — линии до загрузчиков
+// регуляторов, порт консоли — под 4-way до команды «выход», затем
+// перезагрузка. Цикл полёта при этом стоит (ARM запрещён и так — MSP).
+static void runEscPassthrough(Stream& io)
+{
+    motors.stop();   // кадр «стоп»; дальше кадров нет — их шлёт этот же цикл
+    delay(2);        // последний кадр DShot ушёл
+    Stm32EscOneWire wire;   // на стеке задачи полёта: статика F405 не растёт
+    copter::esc4way::FourWay fourWay(wire);
+    wire.begin(motorPins, copterController.getTune().frame.count);
+    for (;;)
+    {
+        while (io.available())
+        {
+            if (!fourWay.feed(static_cast<uint8_t>(io.read()))) continue;
+            io.write(fourWay.reply(), fourWay.replyLength());
+            if (fourWay.exitRequested())
+            {
+                io.flush();
+                delay(50);
+                NVIC_SystemReset();
+            }
+        }
+    }
+}
 #endif
 
 void setup()
@@ -2119,6 +2149,7 @@ void setup()
     copterConsole.setBootloaderHook(stm32RebootToBootloader);
 #if defined(STM32H7xx) || defined(STM32F4xx)
     copterConsole.setOutputDiagHook(printDshotDiag);
+    copterConsole.setPassthroughHook(runEscPassthrough);
 #endif
     copterConsole.setRebootHook([]() { NVIC_SystemReset(); });
 #endif

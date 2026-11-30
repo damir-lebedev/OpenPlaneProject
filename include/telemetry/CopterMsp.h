@@ -86,7 +86,7 @@ namespace copter
             RC_TUNING = 111, PID = 112, BOXNAMES = 116, BOXIDS = 119, BATTERY_STATE = 130, MOTOR_CONFIG = 131,
             BEEPER_CONFIG = 184, SET_BEEPER_CONFIG = 185, SET_TX_INFO = 186, TX_INFO = 187, SET_RTC = 246,
             STATUS_EX = 150, UID = 160, SET_RAW_RC = 200, SET_PID = 202, SET_RC_TUNING = 204, SELECT_SETTING = 210,
-            SET_MOTOR = 214, SET_MOTOR_CONFIG = 222, EEPROM_WRITE = 250,
+            SET_MOTOR = 214, SET_MOTOR_CONFIG = 222, SET_PASSTHROUGH = 245, EEPROM_WRITE = 250,
             MOTOR_OUTPUT_REORDERING = 0x3001, SET_MOTOR_OUTPUT_REORDERING = 0x3002,   // MSP2: порядок выходов
             SEND_DSHOT_COMMAND = 0x3003,   // MSP2: мастер направления моторов конфигуратора
             GET_TEXT = 0x3006, SET_TEXT = 0x3007,   // MSP2: имя модели и пилота, ключ сборки
@@ -197,7 +197,9 @@ namespace copter
         size_t handle(const msp::Parser& in, uint8_t* out, size_t capacity, uint32_t nowMs, bool fromDevice = false)
         {
             msp::Writer w;
+            direct = !fromDevice;   // passthrough — только с порта консоли (USB), не с пульта и очков
             const bool ok = process(in, w, nowMs, fromDevice);
+            direct = false;
             return msp::frame(out, capacity, in.version, in.cmd, !ok, w.buf, ok ? w.length : 0);
         }
 
@@ -257,6 +259,14 @@ namespace copter
             rebootPending = false;
             mode = rebootMode;
             return true;
+        }
+
+        // MSP_SET_PASSTHROUGH: после ответа порт USB уходит под 4-way (copter/EscPassthrough.h).
+        bool takePassthrough()
+        {
+            const bool p = passthroughPending;
+            passthroughPending = false;
+            return p;
         }
 
         uint32_t frames = 0, errors = 0;
@@ -464,6 +474,16 @@ namespace copter
                     if (n == 0 || n > 8 || r.remaining() < n) return false;
                     for (uint8_t i = 0; i < n; ++i) commands[i] = r.u8();
                     return cli.queueDshot(motor, commands, n) == nullptr;
+                }
+                case SET_PASSTHROUGH:
+                {
+                    // ESC passthrough (094): пусто или 0xFF — 4-way, ответ — число
+                    // регуляторов; иное (последовательный порт насквозь) — 0, нет.
+                    const uint8_t type = r.remaining() ? r.u8() : 0xFF;
+                    const bool can = type == 0xFF && direct && !armed && !cli.active() && !passive;
+                    w.u8(can ? ctl.getTune().frame.count : 0);
+                    passthroughPending = can && ctl.getTune().frame.count > 0;
+                    return true;
                 }
                 case REBOOT:
                     rebootMode = r.remaining() ? r.u8() : 0;
@@ -1679,6 +1699,8 @@ namespace copter
         const GpsHome* gpsHome = nullptr;
         uint8_t canvasCols = 30, canvasRows = 16;   // экран OSD сейчас
         uint8_t deviceCols = 0, deviceRows = 0;     // MSP_SET_OSD_CANVAS от очков
+        bool direct = false;                        // запрос с консоли (USB), см. handle()
+        bool passthroughPending = false;
         bool passive = false;                       // сейчас обрабатывается запрос с порта очков
         bool armingDisabled = false, unsaved = false, seen = false, rebootPending = false;
         float motorTest[8] = {};
