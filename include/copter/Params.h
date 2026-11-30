@@ -340,6 +340,10 @@ namespace copter
         PARAM_SERIALRX_PROVIDER,
         PARAM_SERIALRX_INVERTED,
         PARAM_SERIALRX_HALFDUPLEX,
+        PARAM_SPEKTRUM_SAT_BIND,
+        PARAM_SPEKTRUM_SAT_BIND_AUTORESET,
+        PARAM_SRXL2_UNIT_ID,
+        PARAM_SRXL2_BAUD_FAST,
         PARAM_RX_MIN_USEC,
         PARAM_RX_MAX_USEC,
         PARAM_RSSI_CHANNEL,
@@ -661,7 +665,7 @@ namespace copter
     {
         static const char* const TUNE_SOURCES[] = { "MODEL", "BETAFLIGHT" };
         // порядок — как Config::RxProtocol (static_assert в main_copter.cpp)
-        static const char* const RX_PROVIDERS[] = { "IBUS", "SBUS", "CRSF", "GHST", "FPORT", "SPEK1024", "SPEK2048" };
+        static const char* const RX_PROVIDERS[] = { "IBUS", "SBUS", "CRSF", "GHST", "FPORT", "SPEK1024", "SPEK2048", "SRXL2" };
         static const char* const OFF_ON[] = { "OFF", "ON" };
         static const char* const TLM_PROTOCOLS[] = { "SMARTPORT", "IBUS" };   // как TlmProtocol
         // порядок — как EscProtocol (имена — как motor_pwm_protocol в BF)
@@ -970,12 +974,20 @@ namespace copter
               "предел газа: SCALE — весь ход сжат, CLIP — верх срезан" },
             { "throttle_limit_percent", kInt, kRate, kGroupRates, 25, 100, 100, kTable, "%", nullptr, 0,
               "предел газа (обучение, мощная батарея на мелком коптере)" },
-            { "serialrx_provider", kEnum, kMaster, kGroupRx, 0, 6, 0, kTable, "", RX_PROVIDERS, 7,
-              "протокол приёмника: IBUS — FlySky, SBUS — FrSky и др., CRSF — ExpressLRS, Crossfire, GHST — ImmersionRC Ghost, FPORT — FrSky F.Port, SPEK1024/SPEK2048 — спутник Spektrum DSM2/DSMX" },
+            { "serialrx_provider", kEnum, kMaster, kGroupRx, 0, 7, 0, kTable, "", RX_PROVIDERS, 8,
+              "протокол приёмника: IBUS — FlySky, SBUS — FrSky и др., CRSF — ExpressLRS, Crossfire, GHST — ImmersionRC Ghost, FPORT — FrSky F.Port, SPEK1024/SPEK2048 — спутник Spektrum DSM2/DSMX, SRXL2 — Spektrum двусторонний (SPM4651T)" },
             { "serialrx_inverted", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", OFF_ON, 2,
               "ON — обратная полярность линии приёмника: SBUS/FPort с неинвертированной площадки (R-XSR, XM+), CRSF через инвертор" },
             { "serialrx_halfduplex", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", OFF_ON, 2,
               "ON — приёмник одним проводом на ножке TX порта (FPort с телеметрией, часть CRSF); OFF — на RX" },
+            { "spektrum_sat_bind", kInt, kMaster, kGroupRx, 0, 10, 0, kTable, "", nullptr, 0,
+              "привязка Spektrum при включении питания: импульсов спутнику (3 — DSM2 22 мс, 5 — DSM2 11 мс, 7 — DSMX 22 мс, 9 — DSMX 11 мс); у SRXL2 любое > 0 — команда приёмнику; 0 — нет" },
+            { "spektrum_sat_bind_autoreset", kEnum, kMaster, kGroupRx, 0, 1, 1, kTable, "", OFF_ON, 2,
+              "ON — после привязки spektrum_sat_bind сам становится 0 (иначе привязка при каждом включении)" },
+            { "srxl2_unit_id", kInt, kMaster, kGroupRx, 0, 15, 1, kTable, "", nullptr, 0,
+              "SRXL2: номер полётника на шине (адрес 0x30 + номер), если устройств Spektrum несколько" },
+            { "srxl2_baud_fast", kEnum, kMaster, kGroupRx, 0, 1, 1, kTable, "", OFF_ON, 2,
+              "SRXL2: ON — разрешить 400000 бод после знакомства (если приёмник умеет), OFF — всегда 115200" },
             { "rx_min_usec", kInt, kMaster, kGroupRx, 750, 2250, 885, kTable, "мкс", nullptr, 0,
               "импульс короче — ошибка канала (стик — потеря связи, AUX — держится прежнее)" },
             { "rx_max_usec", kInt, kMaster, kGroupRx, 750, 2250, 2115, kTable, "мкс", nullptr, 0,

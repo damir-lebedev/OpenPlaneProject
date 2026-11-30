@@ -104,7 +104,7 @@ class OpconfigTest(unittest.TestCase):
         self.assertEqual("enum", self.param("LANDING_GEAR", self.manifest)["kind"])
         rx = self.param("RX_PROTOCOL", self.manifest)
         self.assertEqual(("enum", "RxProtocol::IBUS"), (rx["kind"], rx["value"]))
-        self.assertEqual(["IBUS", "SBUS", "CRSF", "GHST", "FPORT", "SPEK1024", "SPEK2048"], rx["options"])
+        self.assertEqual(["IBUS", "SBUS", "CRSF", "GHST", "FPORT", "SPEK1024", "SPEK2048", "SRXL2"], rx["options"])
         self.assertIn("ExpressLRS", rx["doc"])
         self.assertEqual("channel", self.param("CAL_SWITCH", self.manifest)["kind"])
         self.assertEqual("array", self.param("CHANNEL_REVERSED", self.manifest)["kind"])

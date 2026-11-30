@@ -1444,8 +1444,8 @@ namespace copter
         }
 
         // serialrx_provider BF по нашему номеру (Config::RxProtocol):
-        // IBUS 7, SBUS 2, CRSF 9, GHST 14, FPORT 12, SPEK1024 0, SPEK2048 1.
-        static constexpr uint8_t BF_PROVIDERS[] = { 7, 2, 9, 14, 12, 0, 1 };
+        // IBUS 7, SBUS 2, CRSF 9, GHST 14, FPORT 12, SPEK1024 0, SPEK2048 1, SRXL2 13.
+        static constexpr uint8_t BF_PROVIDERS[] = { 7, 2, 9, 14, 12, 0, 1, 13 };
         static uint8_t bfProvider(uint8_t ours) { return ours < sizeof(BF_PROVIDERS) ? BF_PROVIDERS[ours] : 9; }
 
         void rxConfig(msp::Writer& w)

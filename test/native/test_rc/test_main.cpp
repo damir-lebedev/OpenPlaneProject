@@ -12,6 +12,7 @@
 
 #include "rc/Packed11.h"
 #include "rc/RcReceiver.h"
+#include "rc/SpektrumBind.h"
 #include "rc/RcChannelState.h"
 #include "rc/RcInput.h"
 #include "helpers/TestSupport.h"
@@ -989,6 +990,207 @@ void test_fport_msp_chunks_are_queued_and_open_reply_window()
     TEST_ASSERT_EQUAL_UINT8(FportParser::MSP_QUEUE - 1, n);   // очередь полна — лишнее отброшено
 }
 
+// ---------- 115b · SRXL2 ----------
+
+namespace
+{
+    // Пакет SRXL2: 0xA6 тип длина данные… CRC16 (старшим первым).
+    std::vector<uint8_t> srxl2Packet(uint8_t type, const std::vector<uint8_t>& body, bool corrupt = false)
+    {
+        std::vector<uint8_t> p = { Srxl2Parser::SYNC, type, static_cast<uint8_t>(body.size() + 5) };
+        p.insert(p.end(), body.begin(), body.end());
+        const uint16_t crc = Srxl2Parser::crc16(p.data(), static_cast<uint8_t>(p.size()));
+        p.push_back(static_cast<uint8_t>(crc >> 8));
+        p.push_back(static_cast<uint8_t>((crc & 0xFF) ^ (corrupt ? 1 : 0)));
+        return p;
+    }
+
+    std::vector<uint8_t> srxl2Handshake(uint8_t from, uint8_t to, uint8_t baud)
+    {
+        return srxl2Packet(Srxl2Parser::TYPE_HANDSHAKE, { from, to, 10, baud, 0, 1, 2, 3, 4 });
+    }
+
+    // Каналы: команда, кому ответить, RSSI, потери, маска, значения (младшим первым).
+    std::vector<uint8_t> srxl2Channels(uint8_t cmd, uint8_t replyTo, int8_t rssi, const std::vector<uint16_t>& values)
+    {
+        uint32_t mask = 0;
+        std::vector<uint8_t> body = { cmd, replyTo, static_cast<uint8_t>(rssi), 0, 0 };
+        for (size_t i = 0; i < values.size(); ++i) mask |= 1UL << i;
+        for (int i = 0; i < 4; ++i) body.push_back(static_cast<uint8_t>(mask >> (8 * i)));
+        for (uint16_t v : values)
+        {
+            body.push_back(static_cast<uint8_t>(v));
+            body.push_back(static_cast<uint8_t>(v >> 8));
+        }
+        return srxl2Packet(Srxl2Parser::TYPE_CONTROL, body);
+    }
+
+    void pushBytes(FakeUart& uart, const std::vector<uint8_t>& bytes)
+    {
+        for (uint8_t b : bytes) uart.rx.push_back(b);
+    }
+
+    bool crcOk(const std::vector<uint8_t>& p, size_t at, uint8_t length)
+    {
+        const uint16_t crc = Srxl2Parser::crc16(p.data() + at, static_cast<uint8_t>(length - 2));
+        return p[at + length - 2] == (crc >> 8) && p[at + length - 1] == (crc & 0xFF);
+    }
+}
+
+// Каналы: 16 бит, середина 32768 — 1500 мкс; только отмеченные маской;
+// провод один (полудуплекс сам), 115200; RSSI: + — %, − — дБм; битая CRC — счётчик.
+void test_srxl2_channels_rssi_and_bad_crc()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SRXL2);
+    receiver.setSpektrumAetr(false);
+    receiver.begin();
+    TEST_ASSERT_TRUE(uart.halfDuplex);
+    TEST_ASSERT_EQUAL_UINT32(115200, uart.baud);
+    TEST_ASSERT_EQUAL_STRING("SRXL2", rxProtocolName(Config::RxProtocol::SRXL2));
+
+    pushBytes(uart, srxl2Channels(0, 0, 80, { 0, 32768, 65535, 49152 }));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getGoodFrameCount());
+    TEST_ASSERT_EQUAL_UINT16(1000, receiver.getState().get(0));
+    TEST_ASSERT_EQUAL_UINT16(1500, receiver.getState().get(1));
+    TEST_ASSERT_EQUAL_UINT16(1999, receiver.getState().get(2));
+    TEST_ASSERT_EQUAL_UINT16(1750, receiver.getState().get(3));
+    TEST_ASSERT_EQUAL_INT16(80, receiver.getLinkQuality());
+
+    std::vector<uint8_t> bad = srxl2Packet(Srxl2Parser::TYPE_CONTROL, { 0, 0, 0xBA, 0, 0, 1, 0, 0, 0, 0, 0x80 }, true);
+    pushBytes(uart, bad);
+    pushBytes(uart, srxl2Channels(0, 0, -70, { 0, 16384 }));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(1, receiver.getBadFrameCount());
+    TEST_ASSERT_EQUAL_UINT16(1250, receiver.getState().get(1));
+    TEST_ASSERT_EQUAL_UINT16(1999, receiver.getState().get(2));   // нет в маске — прежнее
+    TEST_ASSERT_EQUAL_INT16(50, receiver.getLinkQuality());          // −70 дБм
+
+    // обрыв посреди пакета: после паузы — с нуля
+    std::vector<uint8_t> half = srxl2Channels(0, 0, 90, { 0, 40000 });
+    pushBytes(uart, std::vector<uint8_t>(half.begin(), half.begin() + 6));
+    receiver.update();
+    fake::advanceUs(5000);
+    pushBytes(uart, half);
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(3, receiver.getGoodFrameCount());
+
+    // каналы failsafe (команда 1) — приёмник сам сообщил потерю
+    pushBytes(uart, srxl2Channels(1, 0, 0, { 1500, 32768 }));
+    receiver.update();
+    TEST_ASSERT_TRUE(receiver.isFailsafeReported());
+}
+
+// Рукопожатие: нам — ответ своим (0x31 → тому, кто спросил); «всем» с 400000 —
+// порт на 400000 (если srxl2_baud_fast); запрос телеметрии у нас — один раз;
+// привязка уходит вместо телеметрии; тишина 50 мс — представляемся сами.
+void test_srxl2_handshake_telemetry_bind_and_quiet_start()
+{
+    FakeUart uart;
+    RcReceiver receiver(uart, Config::RxProtocol::SRXL2);
+    receiver.configureSrxl2(1, true, 0x11223344);
+    receiver.begin();
+
+    pushBytes(uart, srxl2Handshake(0x21, 0x31, 1));
+    receiver.update();
+    TEST_ASSERT_EQUAL_UINT32(Srxl2Parser::HANDSHAKE_LENGTH, uart.tx.size());
+    TEST_ASSERT_EQUAL_HEX8(0xA6, uart.tx[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x21, uart.tx[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x31, uart.tx[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x21, uart.tx[4]);
+    TEST_ASSERT_EQUAL_UINT8(1, uart.tx[6]);       // умеем 400000
+    TEST_ASSERT_EQUAL_HEX8(0x44, uart.tx[8]);     // UID младшим первым
+    TEST_ASSERT_TRUE(crcOk(uart.tx, 0, Srxl2Parser::HANDSHAKE_LENGTH));
+    uart.tx.clear();
+
+    pushBytes(uart, srxl2Handshake(0x30, 0x40, 0));   // чужое — молчим
+    pushBytes(uart, srxl2Handshake(0x21, 0xFF, 1));
+    receiver.update();
+    TEST_ASSERT_TRUE(uart.tx.empty());
+    TEST_ASSERT_EQUAL_UINT32(400000, uart.baud);
+    TEST_ASSERT_TRUE(receiver.srxl2State().introduced());
+
+    pushBytes(uart, srxl2Channels(0, 0x31, 90, { 32768 }));
+    receiver.update();
+    TEST_ASSERT_TRUE(receiver.srxl2TelemetryDue());
+    TEST_ASSERT_FALSE(receiver.srxl2TelemetryDue());
+    uint8_t sensor[16] = { 0x7E };
+    receiver.sendSrxl2Telemetry(sensor);
+    TEST_ASSERT_EQUAL_UINT32(Srxl2Parser::TELEMETRY_LENGTH, uart.tx.size());
+    TEST_ASSERT_EQUAL_HEX8(0x80, uart.tx[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x21, uart.tx[3]);     // хозяину шины
+    TEST_ASSERT_EQUAL_HEX8(0x7E, uart.tx[4]);
+    TEST_ASSERT_TRUE(crcOk(uart.tx, 0, Srxl2Parser::TELEMETRY_LENGTH));
+    uart.tx.clear();
+
+    pushBytes(uart, srxl2Channels(0, 0x32, 90, { 32768 }));   // спросили не нас
+    receiver.update();
+    TEST_ASSERT_FALSE(receiver.srxl2TelemetryDue());
+
+    receiver.requestSrxl2Bind();
+    pushBytes(uart, srxl2Channels(0, 0x31, 90, { 32768 }));
+    receiver.update();
+    TEST_ASSERT_FALSE(receiver.srxl2TelemetryDue());
+    TEST_ASSERT_EQUAL_UINT32(Srxl2Parser::BIND_LENGTH, uart.tx.size());
+    TEST_ASSERT_EQUAL_HEX8(0x41, uart.tx[1]);
+    TEST_ASSERT_EQUAL_HEX8(0xEB, uart.tx[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x21, uart.tx[4]);
+    TEST_ASSERT_TRUE(crcOk(uart.tx, 0, Srxl2Parser::BIND_LENGTH));
+
+    // 400000 запрещено — остаёмся на 115200
+    FakeUart slow;
+    RcReceiver r2(slow, Config::RxProtocol::SRXL2);
+    r2.configureSrxl2(1, false, 1);
+    r2.begin();
+    pushBytes(slow, srxl2Handshake(0x21, 0xFF, 1));
+    r2.update();
+    TEST_ASSERT_EQUAL_UINT32(115200, slow.baud);
+
+    // приёмник включился раньше: 50 мс тишины — рукопожатие на адрес 0, повтор через 200 мс
+    FakeUart quiet;
+    RcReceiver r3(quiet, Config::RxProtocol::SRXL2);
+    r3.begin();
+    r3.update();
+    TEST_ASSERT_TRUE(quiet.tx.empty());
+    fake::advanceUs(60000);
+    r3.update();
+    TEST_ASSERT_EQUAL_UINT32(Srxl2Parser::HANDSHAKE_LENGTH, quiet.tx.size());
+    TEST_ASSERT_EQUAL_HEX8(0x00, quiet.tx[4]);
+    r3.update();
+    TEST_ASSERT_EQUAL_UINT32(Srxl2Parser::HANDSHAKE_LENGTH, quiet.tx.size());
+    fake::advanceUs(210000);
+    r3.update();
+    TEST_ASSERT_EQUAL_UINT32(2u * Srxl2Parser::HANDSHAKE_LENGTH, quiet.tx.size());
+    pushBytes(quiet, srxl2Channels(0, 0, 90, { 32768 }));   // приёмник есть — больше не навязываемся
+    r3.update();
+    fake::advanceUs(500000);
+    r3.update();
+    TEST_ASSERT_EQUAL_UINT32(2u * Srxl2Parser::HANDSHAKE_LENGTH, quiet.tx.size());
+}
+
+// spektrum_sat_bind: импульсы — только спутнику и только 2..10; серия — N спадов по 120 мкс.
+void test_spektrum_sat_bind_pulses()
+{
+    using P = Config::RxProtocol;
+    TEST_ASSERT_EQUAL_UINT8(9, rc::satBindPulses(P::SPEK2048, 9));
+    TEST_ASSERT_EQUAL_UINT8(3, rc::satBindPulses(P::SPEK1024, 3));
+    TEST_ASSERT_EQUAL_UINT8(0, rc::satBindPulses(P::SRXL2, 9));    // у SRXL2 — команда
+    TEST_ASSERT_EQUAL_UINT8(0, rc::satBindPulses(P::SPEK2048, 1));
+    TEST_ASSERT_EQUAL_UINT8(0, rc::satBindPulses(P::SPEK2048, 11));
+    TEST_ASSERT_EQUAL_UINT8(0, rc::satBindPulses(P::SBUS, 9));
+
+    std::vector<bool> levels;
+    uint32_t waited = 0;
+    rc::sendBindPulses(9, [&](bool high) { levels.push_back(high); }, [&](uint32_t us) { waited += us; });
+    int falls = 0;
+    for (size_t i = 1; i < levels.size(); ++i)
+        if (levels[i - 1] && !levels[i]) ++falls;
+    TEST_ASSERT_EQUAL_INT(9, falls);
+    TEST_ASSERT_TRUE(levels.front() && levels.back());
+    TEST_ASSERT_EQUAL_UINT32(19u * rc::BIND_PULSE_US, waited);
+}
+
 // 117 · Линия приёмника: родная полярность протокола, serialrx_inverted —
 // наоборот; чем инвертировать — UART сам, ножка инвертора F405 или никак.
 void test_rx_line_format_follows_protocol_and_inverted_setting()
@@ -1315,6 +1517,9 @@ int main()
     RUN_TEST(test_fport_failsafe_flag_means_link_lost);
     RUN_TEST(test_fport_bad_crc_telemetry_request_and_shared_delimiters);
     RUN_TEST(test_fport_msp_chunks_are_queued_and_open_reply_window);
+    RUN_TEST(test_srxl2_channels_rssi_and_bad_crc);
+    RUN_TEST(test_srxl2_handshake_telemetry_bind_and_quiet_start);
+    RUN_TEST(test_spektrum_sat_bind_pulses);
     RUN_TEST(test_fport_frame_split_across_reads_is_assembled);
     RUN_TEST(test_rx_line_format_follows_protocol_and_inverted_setting);
     RUN_TEST(test_receiver_applies_inverted_and_half_duplex_line);

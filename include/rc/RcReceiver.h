@@ -6,6 +6,7 @@
 #include "hal/IUartPort.h"
 #include "rc/CrsfParser.h"
 #include "rc/FportParser.h"
+#include "rc/Srxl2Parser.h"
 #include "rc/GhstParser.h"
 #include "rc/IBusParser.h"
 #include "rc/RcChannelState.h"
@@ -23,7 +24,8 @@
 // setProtocol(), настройка serialrx_provider):
 //   iBUS — FlySky;  SBUS — FrSky, Futaba, RadioMaster, Jumper...;
 //   CRSF — ExpressLRS, TBS Crossfire;  GHST — ImmersionRC Ghost;
-//   FPORT — FrSky F.Port;  SPEK1024 / SPEK2048 — спутник Spektrum.
+//   FPORT — FrSky F.Port;  SPEK1024 / SPEK2048 — спутник Spektrum;
+//   SRXL2 — Spektrum двусторонний (рукопожатие и ответы — здесь же).
 // Разбор кадров — IBusParser / SbusParser / CrsfParser / GhstParser /
 // FportParser / SpektrumParser; здесь общее:
 // таймаут кадров, failsafe, реверс каналов, счётчики. Сам UART
@@ -55,6 +57,7 @@ inline const char* rxProtocolName(Config::RxProtocol protocol)
         case Config::RxProtocol::FPORT: return "FPort";
         case Config::RxProtocol::SPEK1024: return "SPEK1024";
         case Config::RxProtocol::SPEK2048: return "SPEK2048";
+        case Config::RxProtocol::SRXL2: return "SRXL2";
         default:                       return "iBUS";
     }
 }
@@ -72,7 +75,8 @@ public:
     {
         // 117: полярность — родная для протокола, serialrx_inverted — наоборот (rc/RxLine.h)
         const UartFormat format = rc::rxFormat(protocol, lineInverted);
-        const bool halfOk = serial.setHalfDuplex(lineHalfDuplex);
+        // SRXL2 — всегда один провод (на TX порта)
+        const bool halfOk = serial.setHalfDuplex(lineHalfDuplex || protocol == Config::RxProtocol::SRXL2);
         switch (protocol)
         {
             case Config::RxProtocol::SBUS:
@@ -92,6 +96,10 @@ public:
                 spektrum.setResolution(protocol == Config::RxProtocol::SPEK2048);
                 portReady = serial.begin(Config::SPEKTRUM_BAUDRATE, format);
                 break;
+            case Config::RxProtocol::SRXL2:
+                srxl2.begin(micros());
+                portReady = serial.begin(Srxl2Parser::BAUD_SLOW, format);
+                break;
             default:
                 portReady = serial.begin(Config::IBUS_BAUDRATE, format);
                 break;
@@ -99,6 +107,7 @@ public:
         portReady = portReady && halfOk;
         fportPollPending = false;
         ghstWindowPending = false;
+        srxl2TelemetryPending = false;
 
         lastFrameTime = micros();
     }
@@ -171,14 +180,41 @@ public:
                     break;
                 case Config::RxProtocol::SPEK1024:
                 case Config::RxProtocol::SPEK2048:
-                    if (spektrum.feed(value, micros())) acceptSpektrum();
+                    if (spektrum.feed(value, micros())) acceptSpektrum(spektrum.values(), false);
+                    break;
+                case Config::RxProtocol::SRXL2:
+                    if (srxl2.feed(value, micros())) acceptSpektrum(srxl2.values(), srxl2.failsafe());
                     break;
                 default:
                     if (ibus.feed(value)) accept(ibus.values(), false);
                     break;
             }
         }
+        if (protocol == Config::RxProtocol::SRXL2) serviceSrxl2();
     }
+
+    // SRXL2: номер полётника (srxl2_unit_id), 400000 бод (srxl2_baud_fast), UID.
+    void configureSrxl2(uint8_t unitId, bool baudFast, uint32_t uid) { srxl2.configure(unitId, baudFast, uid); }
+
+    // spektrum_sat_bind при SRXL2: приёмник — в привязку командой по проводу.
+    void requestSrxl2Bind() { srxl2.requestBind(); }
+
+    // SRXL2: приёмник спросил телеметрию у нас — один раз, ответ сразу
+    // (sendSrxl2Telemetry с 16 байтами датчика X-Bus).
+    bool srxl2TelemetryDue()
+    {
+        const bool due = srxl2TelemetryPending;
+        srxl2TelemetryPending = false;
+        return due;
+    }
+
+    void sendSrxl2Telemetry(const uint8_t* sensor)
+    {
+        uint8_t out[Srxl2Parser::TELEMETRY_LENGTH];
+        serial.write(out, srxl2.telemetry(sensor, out));
+    }
+
+    const Srxl2Parser& srxl2State() const { return srxl2; }
 
     // Кадр MSP с пульта (CRSF 0x7A/0x7C) — CrsfParser::takeMsp; 0 — нет.
     // 117 · Телеметрия FPort: приёмник спросил — ответ не раньше 0.5 мс (он
@@ -265,6 +301,7 @@ public:
             case Config::RxProtocol::FPORT: return fport.badFrames();
             case Config::RxProtocol::SPEK1024:
             case Config::RxProtocol::SPEK2048: return spektrum.badFrames();
+            case Config::RxProtocol::SRXL2: return srxl2.badFrames();
             default:                       return ibus.badFrames();
         }
     }
@@ -279,6 +316,7 @@ public:
         if (protocol == Config::RxProtocol::CRSF) return crsf.linkQuality();
         if (protocol == Config::RxProtocol::GHST) return ghst.linkQuality();
         if (protocol == Config::RxProtocol::FPORT) return fport.linkQuality();
+        if (protocol == Config::RxProtocol::SRXL2) return srxl2.linkQuality();
         return -1;
     }
 
@@ -305,6 +343,8 @@ private:
     CrsfParser crsf;
     GhstParser ghst;
     FportParser fport;
+    Srxl2Parser srxl2;
+    bool srxl2TelemetryPending = false;
     SpektrumParser spektrum;
 
     RcChannelState state;
@@ -324,16 +364,33 @@ private:
     bool ghstWindowPending = false;
     uint32_t ghstWindowUs = 0;
 
-    void acceptSpektrum()
+    static_assert(SpektrumParser::CHANNELS >= Config::RC_CHANNELS && Srxl2Parser::CHANNELS >= Config::RC_CHANNELS,
+                  "каналов разбора меньше RC_CHANNELS");
+
+    void acceptSpektrum(const uint16_t* raw, bool receiverFailsafe)
     {
-        const uint16_t* raw = spektrum.values();
-        if (!spektrumAetr) return accept(raw, false);
-        uint16_t aetr[SpektrumParser::CHANNELS];
-        for (uint8_t i = 0; i < SpektrumParser::CHANNELS; ++i) aetr[i] = raw[i];
+        if (!spektrumAetr) return accept(raw, receiverFailsafe);
+        uint16_t aetr[Config::RC_CHANNELS];
+        for (uint8_t i = 0; i < Config::RC_CHANNELS; ++i) aetr[i] = raw[i];
         aetr[0] = raw[1];   // крен
         aetr[1] = raw[2];   // тангаж
         aetr[2] = raw[0];   // газ
-        accept(aetr, false);
+        accept(aetr, receiverFailsafe);
+    }
+
+    // SRXL2: новая скорость после знакомства, наши ответы приёмнику.
+    void serviceSrxl2()
+    {
+        uint32_t baud;
+        if (srxl2.takeBaudChange(baud)) serial.begin(baud, rc::rxFormat(protocol, lineInverted));
+        uint8_t out[Srxl2Parser::BIND_LENGTH];
+        switch (srxl2.takeReply(micros()))
+        {
+            case Srxl2Parser::Reply::HANDSHAKE: serial.write(out, srxl2.handshake(out)); break;
+            case Srxl2Parser::Reply::BIND: serial.write(out, srxl2.bind(out)); break;
+            case Srxl2Parser::Reply::TELEMETRY: srxl2TelemetryPending = true; break;
+            default: break;
+        }
     }
 
     void accept(const uint16_t* values, bool receiverFailsafe)

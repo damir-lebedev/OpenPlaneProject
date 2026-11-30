@@ -642,9 +642,10 @@ namespace Config
     //   CRSF — ExpressLRS, TBS Crossfire и Tracer;
     //   GHST — ImmersionRC Ghost (Atto, Zepto): сигнал приёмника — на PIN_RC_RX;
     //   FPORT — FrSky F.Port (каналы; телеметрия — позже), сигнал инвертированный;
-    //   SPEK1024 / SPEK2048 — спутник Spektrum DSM2 (22 мс) / DSMX (11 мс).
-    // У SBUS, CRSF, GHST и FPORT каналов 16, у SPEK2048 — 12, прошивка берёт первые RC_CHANNELS.
-    enum class RxProtocol : uint8_t { IBUS, SBUS, CRSF, GHST, FPORT, SPEK1024, SPEK2048 };
+    //   SPEK1024 / SPEK2048 — спутник Spektrum DSM2 (22 мс) / DSMX (11 мс);
+    //   SRXL2 — Spektrum двусторонний (SPM4651T и др.), один провод на TX.
+    // У SBUS, CRSF, GHST, FPORT и SRXL2 каналов 16, у SPEK2048 — 12, прошивка берёт первые RC_CHANNELS.
+    enum class RxProtocol : uint8_t { IBUS, SBUS, CRSF, GHST, FPORT, SPEK1024, SPEK2048, SRXL2 };
     constexpr RxProtocol RX_PROTOCOL = RxProtocol::IBUS;
 
     constexpr uint8_t RC_CHANNELS = 10;  // @fixed

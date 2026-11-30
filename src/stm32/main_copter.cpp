@@ -61,6 +61,7 @@
 #include "copter/EscSensor.h"
 #include "hal/stm32/Stm32VtxPort.h"
 #include "rc/RcReceiver.h"
+#include "rc/SpektrumBind.h"
 #include "sensors/SensorInterface.h"
 #include "sensors/SensorSelection.h"
 #include "sensors/imu/ICM42688_Sensor.h"
@@ -103,7 +104,7 @@
 static_assert(static_cast<uint8_t>(Config::RxProtocol::IBUS) == 0 && static_cast<uint8_t>(Config::RxProtocol::SBUS) == 1 &&
                   static_cast<uint8_t>(Config::RxProtocol::CRSF) == 2 && static_cast<uint8_t>(Config::RxProtocol::GHST) == 3 &&
                   static_cast<uint8_t>(Config::RxProtocol::FPORT) == 4 && static_cast<uint8_t>(Config::RxProtocol::SPEK1024) == 5 &&
-                  static_cast<uint8_t>(Config::RxProtocol::SPEK2048) == 6,
+                  static_cast<uint8_t>(Config::RxProtocol::SPEK2048) == 6 && static_cast<uint8_t>(Config::RxProtocol::SRXL2) == 7,
               "serialrx_provider (copter/Params.h) — номер как в Config::RxProtocol");
 
 
@@ -245,6 +246,19 @@ static bool crsfTelemetryOn = false;
 copter::GhstTelemetry ghstTelemetry;
 copter::GhstMsp ghstMsp(crsfMsp);   // буферы — у crsfMsp (протокол один)
 copter::FportMsp fportMsp(crsfMsp);
+copter::Srxl2Telemetry srxl2Telemetry;
+static bool satBindSent = false;   // спутник Spektrum получил импульсы привязки при включении
+static void storeSatBind();
+
+// UID для рукопожатия SRXL2 — из номера чипа (у каждой платы свой).
+static uint32_t srxl2Uid()
+{
+#if defined(ARDUINO_ARCH_STM32)
+    return HAL_GetUIDw0() ^ HAL_GetUIDw1() ^ HAL_GetUIDw2();
+#else
+    return 0x4F504C4E;
+#endif
+}
 static bool ghstTelemetryOn = false;
 static uint32_t lastGhstTlmMs = 0;
 // 119: телеметрия SmartPort / iBUS на своём UART (copter/RxTelemetry.h)
@@ -435,7 +449,10 @@ static void applySettings()
     rcReceiver.setThrottleChannel(rxInput.throttleChannel());
     rcReceiver.setLine(copterParams.value(copter::PARAM_SERIALRX_INVERTED) > 0.5f,
                        copterParams.value(copter::PARAM_SERIALRX_HALFDUPLEX) > 0.5f);
+    rcReceiver.configureSrxl2(static_cast<uint8_t>(copterParams.value(copter::PARAM_SRXL2_UNIT_ID)),
+                              copterParams.value(copter::PARAM_SRXL2_BAUD_FAST) > 0.5f, srxl2Uid());
     rcReceiver.setProtocol(static_cast<Config::RxProtocol>(static_cast<uint8_t>(copterParams.value(copter::PARAM_SERIALRX_PROVIDER))));
+    storeSatBind();
     rssi.configure(copterParams.rssiConfig());
     copterBuild = copterParams.buildSpec();
     battery.configure(copterParams.batteryConfig());
@@ -741,6 +758,75 @@ static void replyFport()
     uint8_t n = fportMsp.next(out);
     if (!n) n = smartPortTelemetry.fportReply(tlmData, out);
     if (n) board.rcUart().write(out, n);
+}
+
+// 115b: SRXL2 — приёмник спросил нас: датчик X-Bus по кругу, сразу.
+static void replySrxl2()
+{
+    if (!rcReceiver.srxl2TelemetryDue()) return;
+    uint8_t sensor[copter::Srxl2Telemetry::SENSOR];
+    srxl2Telemetry.next(tlmData, sensor);
+    rcReceiver.sendSrxl2Telemetry(sensor);
+}
+
+// 115b: spektrum_sat_bind — импульсы спутнику, пока не прошло окно после
+// подачи питания (~200 мс): раньше загрузки настроек, число — ключом во флеше.
+static bool powerOnReset()
+{
+#if defined(RCC_FLAG_PORRST)
+    return __HAL_RCC_GET_FLAG(RCC_FLAG_PORRST) || __HAL_RCC_GET_FLAG(RCC_FLAG_BORRST);
+#else
+    return false;
+#endif
+}
+
+static void bindSpektrumSatellite(KeyValueStore& kv)
+{
+    size_t length = 0;
+    const uint8_t* stored = kv.get(rc::BIND_STORE_SPACE, rc::BIND_STORE_KEY, &length);
+    if (!stored || length != 1 || *stored < 2 || *stored > 10 || !powerOnReset()) return;
+    const uint32_t pin = static_cast<uint32_t>(Config::PIN_RC_RX);
+    pinMode(pin, OUTPUT);
+    rc::sendBindPulses(*stored, [pin](bool high) { digitalWrite(pin, high ? HIGH : LOW); },
+                       [](uint32_t us) { delayMicroseconds(us); });
+    pinMode(pin, INPUT);
+    satBindSent = true;
+}
+
+// Число импульсов — в отдельный ключ, если изменилось (из applySettings).
+static void storeSatBind()
+{
+    KeyValueStore& kv = Stm32FlashStorage::store();
+    const uint8_t want = rc::satBindPulses(rcReceiver.getProtocol(),
+                                           static_cast<uint8_t>(copterParams.value(copter::PARAM_SPEKTRUM_SAT_BIND)));
+    size_t length = 0;
+    const uint8_t* stored = kv.get(rc::BIND_STORE_SPACE, rc::BIND_STORE_KEY, &length);
+    const uint8_t have = stored && length == 1 ? *stored : 0;
+    if (want == have) return;
+    const bool ok = want ? kv.put(rc::BIND_STORE_SPACE, rc::BIND_STORE_KEY, &want, 1)
+                         : kv.remove(rc::BIND_STORE_SPACE, rc::BIND_STORE_KEY);
+    if (ok) kv.commit();
+}
+
+// После загрузки: SRXL2 — команда приёмнику; спутник уже получил импульсы.
+// spektrum_sat_bind_autoreset — настройка обратно в 0.
+static void finishSpektrumBind()
+{
+    if (copterParams.value(copter::PARAM_SPEKTRUM_SAT_BIND) < 0.5f) return;
+    bool done = satBindSent;
+    if (rcReceiver.getProtocol() == Config::RxProtocol::SRXL2)
+    {
+        rcReceiver.requestSrxl2Bind();
+        done = true;
+    }
+    if (!done) return;
+    Serial.println(rcReceiver.getProtocol() == Config::RxProtocol::SRXL2 ? "Spektrum SRXL2: приёмнику — команда привязки"
+                                                                         : "Spektrum: спутнику — импульсы привязки");
+    if (copterParams.value(copter::PARAM_SPEKTRUM_SAT_BIND_AUTORESET) > 0.5f)
+    {
+        copterParams.setValue(copter::PARAM_SPEKTRUM_SAT_BIND, 0, 0.0f);
+        copterConsole.saveSettings();
+    }
 }
 
 // 115b: окно после кадра Ghost — один кадр: кусок ответа MSP вне очереди,
@@ -1343,6 +1429,7 @@ static void flightTask(void*)
             t = lap(TASK_BATTERY, t);
         }
         rcReceiver.update();
+        replySrxl2();
         replyFport();
         replyGhst();
         pollCrsfMsp();
@@ -1951,6 +2038,11 @@ void setup()
     taskStats.add("GPS");
     taskStats.add("TELEMETRY");
 
+    // 115b: импульсы привязки спутнику Spektrum — первым делом (окно ~200 мс после питания)
+    KeyValueStore& settings = Stm32FlashStorage::store();
+    settings.mount();
+    bindSpektrumSatellite(settings);
+
     Serial.begin(115200);
     delay(200);
 
@@ -1967,8 +2059,6 @@ void setup()
     }
     analogReadResolution(12);
 
-    KeyValueStore& settings = Stm32FlashStorage::store();
-    settings.mount();
     if (settings.wasCorrupt()) Serial.println("Настройки во флеше повреждены — значения по умолчанию.");
 
     setupCopter(settings);   // выходы на моторы — сразу «стоп»
@@ -2005,6 +2095,7 @@ void setup()
     rcReceiver.setSpektrumAetr(false);   // как BF: порядок TAER, `map TAER1234`
     rcReceiver.begin();
     applySettings();   // протокол из настроек, карта каналов, режимы
+    finishSpektrumBind();
     updatePinio(true);
     char mapText[copter::RcConfig::MAPPABLE + 1];
     copterParams.rc().formatMap(mapText, sizeof(mapText));

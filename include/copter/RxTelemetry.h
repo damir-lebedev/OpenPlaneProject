@@ -423,6 +423,61 @@ namespace copter
         uint8_t turn = 0;
     };
 
+    // 115b · Телеметрия SRXL2: на каждый запрос приёмника (Srxl2Parser) —
+    // один датчик X-Bus, 16 байт, числа старшим байтом первым; по кругу:
+    //   0x7E «обороты/напряжение»: период оборотов (0xFFFF — нет), напряжение
+    //        0,01 В, температура °F (0x7FFF — нет), дальше «нет данных»;
+    //   0x34 «батарея»: ток 0,1 А, израсходовано мА·ч, температура 0,1 °C;
+    //        вторая батарея — 0x7FFF («нет»).
+    // Пульт Spektrum показывает их сам (Telemetry → RPM/Volts, Flight Pack).
+    namespace xbus
+    {
+        constexpr uint8_t RPM = 0x7E;
+        constexpr uint8_t FLIGHT_PACK = 0x34;
+    }
+
+    class Srxl2Telemetry
+    {
+    public:
+        static constexpr uint8_t SENSOR = 16;
+
+        void next(const RxTelemetryData& d, uint8_t* out)
+        {
+            memset(out, 0xFF, SENSOR);
+            out[1] = 0;   // номер датчика
+            if (turn == 0)
+            {
+                out[0] = xbus::RPM;
+                be16(out + 4, clampU16(d.volts * 100.0f));
+                be16(out + 6, 0x7FFF);
+            }
+            else
+            {
+                out[0] = xbus::FLIGHT_PACK;
+                be16(out + 2, clampU16(d.amps * 10.0f));
+                be16(out + 4, clampU16(d.mahDrawn));
+                for (uint8_t at = 6; at < 14; at = static_cast<uint8_t>(at + 2)) be16(out + at, 0x7FFF);
+                out[14] = out[15] = 0;
+            }
+            turn = static_cast<uint8_t>((turn + 1) % 2);
+        }
+
+    private:
+        uint8_t turn = 0;
+
+        static void be16(uint8_t* p, uint16_t v)
+        {
+            p[0] = static_cast<uint8_t>(v >> 8);
+            p[1] = static_cast<uint8_t>(v);
+        }
+
+        static uint16_t clampU16(float v)
+        {
+            if (!(v > 0.0f)) return 0;
+            return v >= 32767.0f ? 32767 : static_cast<uint16_t>(v + 0.5f);
+        }
+    };
+
     // 115b · MSP по FPort (Lua-скрипты BF на EdgeTX через R-XSR и др.): кусок
     // запроса — 6 байт из кадра 0x01 с первичным 0x30/0x31 (FportParser::takeMsp),
     // ответ — по куску в окно телеметрии вместо датчика (кадр 0x32). Разбор

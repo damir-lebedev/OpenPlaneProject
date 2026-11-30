@@ -4557,6 +4557,42 @@ void test_fport_telemetry_reply_frame()
     TEST_ASSERT_EQUAL_UINT8(34, out[5]);
 }
 
+// 115b · SRXL2: датчики X-Bus по кругу (старшим байтом первым): 0x7E — напряжение
+// 0,01 В, 0x34 — ток 0,1 А и мА·ч, «нет данных» — 0x7FFF/0xFFFF; настройки как в BF.
+void test_srxl2_telemetry_sensors_and_params()
+{
+    RxTelemetryData d;
+    d.volts = 16.8f;
+    d.amps = 12.34f;
+    d.mahDrawn = 456.0f;
+    Srxl2Telemetry t;
+    uint8_t s[Srxl2Telemetry::SENSOR];
+    t.next(d, s);
+    TEST_ASSERT_EQUAL_HEX8(0x7E, s[0]);
+    TEST_ASSERT_EQUAL_UINT16(0xFFFF, (s[2] << 8) | s[3]);
+    TEST_ASSERT_EQUAL_UINT16(1680, (s[4] << 8) | s[5]);
+    TEST_ASSERT_EQUAL_UINT16(0x7FFF, (s[6] << 8) | s[7]);
+    t.next(d, s);
+    TEST_ASSERT_EQUAL_HEX8(0x34, s[0]);
+    TEST_ASSERT_EQUAL_UINT16(123, (s[2] << 8) | s[3]);
+    TEST_ASSERT_EQUAL_UINT16(456, (s[4] << 8) | s[5]);
+    TEST_ASSERT_EQUAL_UINT16(0x7FFF, (s[8] << 8) | s[9]);
+    t.next(d, s);
+    TEST_ASSERT_EQUAL_HEX8(0x7E, s[0]);
+
+    CopterParams p;
+    p.begin(*findBuild("freestyle5"), 1000.0f, EscProtocol::DSHOT300);
+    char out[24];
+    p.setValue(PARAM_SERIALRX_PROVIDER, 0, 7);
+    p.format(PARAM_SERIALRX_PROVIDER, 0, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("SRXL2", out);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, p.value(PARAM_SPEKTRUM_SAT_BIND));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, p.value(PARAM_SPEKTRUM_SAT_BIND_AUTORESET));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, p.value(PARAM_SRXL2_UNIT_ID));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, p.value(PARAM_SRXL2_BAUD_FAST));
+    TEST_ASSERT_FALSE(p.setValue(PARAM_SRXL2_UNIT_ID, 0, 16));
+}
+
 // 115b · MSP по FPort: запрос v1 одним куском → ответ кадрами 0x32 по 6 байт
 // (состояние + 5 данных), хвост — нули, сумма с CRC — 0xFF; номера кусков идут подряд.
 void test_fport_msp_request_and_chunked_reply()
@@ -8408,12 +8444,12 @@ void test_msp_beeper_config()
     m.params.resetAll();
 }
 
-// serialrx_provider в MSP_RX_CONFIG — номерами BF (SPEK1024 0, SPEK2048 1, SBUS 2, IBUS 7, CRSF 9, FPORT 12, GHST 14).
+// serialrx_provider в MSP_RX_CONFIG — номерами BF (SPEK1024 0, SPEK2048 1, SBUS 2, IBUS 7, CRSF 9, FPORT 12, SRXL2 13, GHST 14).
 void test_msp_rx_config_provider_uses_bf_numbers()
 {
     MspBench m;
-    const uint8_t bf[] = { 7, 2, 9, 14, 12, 0, 1 };
-    for (uint8_t ours = 0; ours < 7; ++ours)
+    const uint8_t bf[] = { 7, 2, 9, 14, 12, 0, 1, 13 };
+    for (uint8_t ours = 0; ours < 8; ++ours)
     {
         m.params.setValue(PARAM_SERIALRX_PROVIDER, 0, ours);
         TEST_ASSERT_EQUAL_UINT8(bf[ours], m.get(44)[0]);
@@ -12447,6 +12483,7 @@ int main()
     RUN_TEST(test_smartport_telemetry_answers_poll);
     RUN_TEST(test_fport_telemetry_reply_frame);
     RUN_TEST(test_fport_msp_request_and_chunked_reply);
+    RUN_TEST(test_srxl2_telemetry_sensors_and_params);
     RUN_TEST(test_cli_serial_ports_like_betaflight);
     RUN_TEST(test_rxfail_table_like_betaflight);
     RUN_TEST(test_rx_input_rxfail_values);
