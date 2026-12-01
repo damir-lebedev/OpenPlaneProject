@@ -71,7 +71,10 @@ namespace copter
         BOX_BLACKBOX = 26,
         BOX_FAILSAFE = 27,
         BOX_AIRMODE = 28,
-        BOX_FPV_ANGLE_MIX = 32,
+        BOX_FPV_ANGLE_MIX = 30,   // было 32 по ошибке: 32 у BF — CAMERA CONTROL 1
+        BOX_CAMERA1 = 32,         // 156: кнопка Wi-Fi камеры RunCam
+        BOX_CAMERA2 = 33,         // кнопка питания (запись)
+        BOX_CAMERA3 = 34,         // смена режима
         BOX_FLIP_OVER_AFTER_CRASH = 35,
         BOX_PREARM = 36,
         BOX_GPS_BEEP_SATELLITE_COUNT = 37,
@@ -136,6 +139,9 @@ namespace copter
             { BOX_STICK_COMMANDS_DISABLE, "STICK COMMANDS DISABLE", true },
             // LEDLOW (155) — тоже BF, но на второй странице MSP: первая (32) — как была
             { BOX_LEDLOW, "LEDLOW", true },
+            { BOX_CAMERA1, "CAMERA CONTROL 1", true },
+            { BOX_CAMERA2, "CAMERA CONTROL 2", true },
+            { BOX_CAMERA3, "CAMERA CONTROL 3", true },
             // своё — после всех BF (MSP: вторая страница режимов, первая — как была)
             { BOX_MELODY, "MELODY", true },
         };

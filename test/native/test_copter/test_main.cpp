@@ -13080,6 +13080,317 @@ void test_msp_set_passthrough()
     TEST_ASSERT_FALSE(m.msp.takePassthrough());
 }
 
+// ---------------- 156: управление камерой ----------------
+
+void test_camera_pwm_keys_like_bf()
+{
+    using namespace copter::cam;
+    PwmConfig c;
+    // 3.3 В · 45 к / (45 к + 47 к) — ENTER; DOWN — кнопка без резистора, 0 В; покой — опорное
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, 1.614f, keyVolts(c, Key::ENTER));
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.0f, keyVolts(c, Key::DOWN));
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, 3.3f, keyVolts(c, Key::NONE));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, dutyForVolts(c, 3.3f));
+    c.inverted = true;
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, dutyForVolts(c, 3.3f));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, dutyForVolts(c, 0.0f));
+
+    uint16_t r[KEY_COUNT];
+    TEST_ASSERT_TRUE(parseResistances("100, 200,300,400,0", r));
+    TEST_ASSERT_EQUAL_UINT16(200, r[1]);
+    TEST_ASSERT_FALSE(parseResistances("1,2,3,4", r));
+    TEST_ASSERT_FALSE(parseResistances("1,2,3,4,5,6", r));
+    TEST_ASSERT_FALSE(parseResistances("1,2,3,4,10000", r));
+    TEST_ASSERT_EQUAL(Key::RIGHT, keyFromName("right"));
+    TEST_ASSERT_EQUAL(Key::NONE, keyFromName("rig"));
+
+    // жест: газ в центре, рыск вправо — ENTER через 50 мс; держишь — нажатия раздельно
+    PwmKeys k;
+    k.configure(PwmConfig());
+    Sticks s;
+    s.yaw = 1;
+    uint32_t t = 1000;
+    k.update(t, &s);
+    k.update(t + 40, &s);
+    TEST_ASSERT_EQUAL(Key::NONE, k.pressed());
+    k.update(t + 50, &s);
+    TEST_ASSERT_EQUAL(Key::ENTER, k.pressed());
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 1.614f / 3.3f, k.duty());
+    k.update(t + 229, &s);
+    TEST_ASSERT_EQUAL(Key::ENTER, k.pressed());
+    k.update(t + 230, &s);   // 180 мс прошло — отпущена
+    TEST_ASSERT_EQUAL(Key::NONE, k.pressed());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, k.duty());
+    k.update(t + 379, &s);
+    TEST_ASSERT_EQUAL(Key::NONE, k.pressed());
+    k.update(t + 380, &s);   // пауза 150 мс — второе нажатие
+    TEST_ASSERT_EQUAL(Key::ENTER, k.pressed());
+
+    // газ внизу + тангаж от себя — UP на 2 с + 180 мс, один раз
+    PwmKeys m;
+    m.configure(PwmConfig());
+    Sticks up;
+    up.thr = -1;
+    up.pit = 1;
+    m.update(0, &up);
+    m.update(50, &up);
+    TEST_ASSERT_EQUAL(Key::UP, m.pressed());
+    m.update(2229, &up);
+    TEST_ASSERT_EQUAL(Key::UP, m.pressed());
+    m.update(2230, &up);
+    TEST_ASSERT_EQUAL(Key::NONE, m.pressed());
+    m.update(5000, &up);
+    TEST_ASSERT_EQUAL(Key::NONE, m.pressed());
+    // нет жестов (ARM) — ничего
+    m.update(6000, nullptr);
+    m.update(7000, nullptr);
+    TEST_ASSERT_EQUAL(Key::NONE, m.pressed());
+    // газ вверху — не жест
+    Sticks hi;
+    hi.thr = 1;
+    hi.rol = -1;
+    uint32_t h = 0;
+    TEST_ASSERT_EQUAL(Key::NONE, PwmKeys::gesture(hi, h));
+}
+
+namespace
+{
+    // Ответ камеры RunCam: 0xCC, данные, CRC8 DVB-S2.
+    void camReply(copter::cam::RcDevice& d, std::initializer_list<uint8_t> body, uint32_t now)
+    {
+        uint8_t f[8];
+        size_t n = 0;
+        f[n++] = 0xCC;
+        for (uint8_t b : body) f[n++] = b;
+        f[n] = copter::cam::rcdev::crc(f, n);
+        ++n;
+        for (size_t i = 0; i < n; ++i) d.feed(f[i], now);
+    }
+
+}
+
+void test_camera_rcdevice_handshake()
+{
+    using namespace copter::cam;
+    RcDevice d;
+    RcDevice::Config c;
+    c.attempts = 2;
+    c.intervalMs = 100;
+    d.begin(c, 0);
+    RcDevice::Inputs in;
+    in.linkOk = true;
+    uint8_t out[RcDevice::OUT_MAX];
+    size_t n = d.update(0, in, out);
+    TEST_ASSERT_EQUAL_UINT32(3, n);
+    TEST_ASSERT_EQUAL_HEX8(0xCC, out[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[1]);
+    TEST_ASSERT_EQUAL_HEX8(rcdev::crc(out, 2), out[2]);
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(50, in, out));
+    TEST_ASSERT_EQUAL_UINT32(3, d.update(100, in, out));   // вторая попытка
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(200, in, out));
+    TEST_ASSERT_EQUAL(RcDevice::State::NOT_FOUND, d.status());
+
+    d.begin(c, 0);
+    d.update(0, in, out);
+    camReply(d, { 0x01, 0x0F, 0x00, 0x99 }, 10);   // CRC неверный: 0x99 — лишний байт данных
+    TEST_ASSERT_EQUAL(RcDevice::State::PROBING, d.status());
+    d.begin(c, 0);
+    d.update(0, in, out);
+    d.feed(0x55, 5);   // шум до заголовка
+    camReply(d, { 0x01, 0x0F, 0x00 }, 10);
+    TEST_ASSERT_EQUAL(RcDevice::State::READY, d.status());
+    TEST_ASSERT_EQUAL_UINT8(1, d.protocolVersion());
+    TEST_ASSERT_EQUAL_HEX16(0x000F, d.features());
+    TEST_ASSERT_FALSE(d.supports(rcdev::START_RECORDING));
+    TEST_ASSERT_TRUE(d.supports(rcdev::POWER_BUTTON));
+}
+
+void test_camera_rcdevice_boxes()
+{
+    using namespace copter::cam;
+    RcDevice d;
+    d.begin(RcDevice::Config(), 0);
+    RcDevice::Inputs in;
+    in.linkOk = true;
+    in.box[0] = true;   // тумблер включён ещё при загрузке
+    uint8_t out[RcDevice::OUT_MAX];
+    d.update(0, in, out);
+    camReply(d, { 0x01, rcdev::Feature::POWER_BUTTON | rcdev::Feature::WIFI_BUTTON, 0x00 }, 5);
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(10, in, out));   // не нажатие
+    in.box[0] = false;
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(20, in, out));
+    in.box[0] = true;
+    size_t n = d.update(30, in, out);
+    const uint8_t wifi[] = { 0xCC, 0x01, 0x00 };
+    TEST_ASSERT_EQUAL_UINT32(4, n);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(wifi, out, 3);
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(40, in, out));   // один раз
+    // с ARM: Wi-Fi ждёт DISARM, запись (кнопка питания) — сразу
+    in.box[0] = false;
+    d.update(50, in, out);
+    in.armed = true;
+    in.box[0] = true;
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(60, in, out));
+    in.box[1] = true;
+    d.update(70, in, out);   // CAMERA2 был «включён при загрузке» — сначала выключить
+    in.box[1] = false;
+    d.update(80, in, out);
+    in.box[1] = true;
+    n = d.update(90, in, out);
+    TEST_ASSERT_EQUAL_UINT32(4, n);
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[2]);
+    in.armed = false;
+    n = d.update(100, in, out);   // Wi-Fi после DISARM, тумблер всё ещё включён
+    TEST_ASSERT_EQUAL_UINT32(4, n);
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[2]);
+    // режима камера не умеет — тумблер молчит
+    in.box[2] = false;
+    d.update(110, in, out);
+    in.box[2] = true;
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(120, in, out));
+    TEST_ASSERT_FALSE(d.camera(rcdev::CHANGE_MODE));
+    TEST_ASSERT_TRUE(d.camera(rcdev::POWER_BUTTON));
+    TEST_ASSERT_EQUAL_UINT32(4, d.update(130, in, out));
+}
+
+void test_camera_rcdevice_five_key_menu()
+{
+    using namespace copter::cam;
+    RcDevice d;
+    d.begin(RcDevice::Config(), 0);
+    RcDevice::Inputs in;
+    in.linkOk = true;
+    uint8_t out[RcDevice::OUT_MAX];
+    d.update(0, in, out);
+    camReply(d, { 0x01, rcdev::Feature::FIVE_KEY, 0x00 }, 5);
+    // рыск вправо (газ в центре) — открыть меню
+    in.sticks.yaw = 1;
+    size_t n = d.update(10, in, out);
+    const uint8_t open[] = { 0xCC, 0x04, 0x01 };
+    TEST_ASSERT_EQUAL_UINT32(4, n);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(open, out, 3);
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(20, in, out));   // ждём ответа
+    camReply(d, { 0x01 }, 25);
+    TEST_ASSERT_TRUE(d.inMenu());
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(30, in, out));   // тот же рыск — не SET: сначала в центр
+    in.sticks = Sticks();
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(40, in, out));
+    in.sticks.rol = -1;
+    n = d.update(50, in, out);
+    TEST_ASSERT_EQUAL_HEX8(0x02, out[1]);   // нажата
+    TEST_ASSERT_EQUAL_HEX8(0x02, out[2]);   // LEFT
+    camReply(d, {}, 55);
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(60, in, out));   // держит — ничего
+    in.sticks = Sticks();
+    n = d.update(70, in, out);
+    TEST_ASSERT_EQUAL_UINT32(3, n);
+    TEST_ASSERT_EQUAL_HEX8(0x03, out[1]);   // отпущена
+    // ответа нет — повтор через 400 мс, два раза, потом сдаёмся
+    TEST_ASSERT_EQUAL_UINT32(3, d.update(470, in, out));
+    TEST_ASSERT_EQUAL_UINT32(3, d.update(870, in, out));
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(1270, in, out));
+    // с ARM меню молчит
+    in.armed = true;
+    in.sticks.pit = 1;
+    TEST_ASSERT_EQUAL_UINT32(0, d.update(1300, in, out));
+    in.armed = false;
+    in.sticks = Sticks();
+    in.sticks.yaw = 1;
+    n = d.update(1310, in, out);
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[2]);   // в меню рыск вправо — SET
+    camReply(d, {}, 1315);
+    in.sticks = Sticks();
+    d.update(1320, in, out);
+    camReply(d, {}, 1325);
+    // рыск влево — закрыть
+    in.sticks.yaw = -1;
+    n = d.update(1330, in, out);
+    const uint8_t close[] = { 0xCC, 0x04, 0x02 };
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(close, out, 3);
+    camReply(d, { 0x01 }, 1335);
+    TEST_ASSERT_FALSE(d.inMenu());
+}
+
+void test_camera_params_boxes_cli()
+{
+    using namespace copter;
+    // номера режимов BF: FPV ANGLE MIX — 30, CAMERA CONTROL 1–3 — 32–34
+    TEST_ASSERT_EQUAL_STRING("FPV ANGLE MIX", findBox(30)->name);
+    TEST_ASSERT_EQUAL_STRING("CAMERA CONTROL 1", findBox(32)->name);
+    TEST_ASSERT_EQUAL_STRING("CAMERA CONTROL 3", findBox(34)->name);
+
+    CopterParams& p = five5Params();
+    char err[128] = {};
+    TEST_ASSERT_TRUE(p.parse(PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE, 0, "450, 270,150,68,0", err, sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("450,270,150,68,0", p.text(PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE, 0));
+    TEST_ASSERT_FALSE(p.parse(PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE, 0, "1,2,3", err, sizeof(err)));
+    TEST_ASSERT_TRUE(has(err, "пять чисел"));
+    TEST_ASSERT_TRUE(p.parse(PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE, 0, "9999,9999,9999,9999,9999", err, sizeof(err)));
+    TEST_ASSERT_TRUE(p.parse(PARAM_CAMERA_CONTROL_INVERTED, 0, "ON", err, sizeof(err)));
+    cam::PwmConfig c = p.cameraControl();
+    TEST_ASSERT_EQUAL_UINT16(9999, c.buttonResistance[4]);
+    TEST_ASSERT_TRUE(c.inverted);
+    TEST_ASSERT_EQUAL_UINT16(330, c.refVoltage);
+    TEST_ASSERT_EQUAL_UINT16(180, c.keyDelayMs);
+    p.reset(PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE, 0);
+    p.reset(PARAM_CAMERA_CONTROL_INVERTED, 0);
+    TEST_ASSERT_EQUAL_UINT16(450, p.cameraControl().buttonResistance[0]);
+
+    // serial: бит 16384 — камера RunCam, как FUNCTION_RCDEVICE у BF
+    BoardUarts uarts;
+    for (uint8_t n = 1; n <= 6; ++n) uarts.rx[n] = uarts.tx[n] = true;
+    PortMap m;
+    SerialLineResult r;
+    TEST_ASSERT_TRUE(parseSerialLine("2 16384 115200 57600 0 115200", uarts, m, r, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_UINT8(3, m[PortRole::RCDEVICE]);
+    TEST_ASSERT_EQUAL_UINT32(0, r.ignored);
+    TEST_ASSERT_EQUAL_UINT32(SerialFunction::RCDEVICE, m.functions(3, 0));
+    TEST_ASSERT_EQUAL(PARAM_SERIAL_RCDEVICE_UART, portParam(PortRole::RCDEVICE));
+
+    // CLI camera: без камеры, провод CC, RunCam
+    Bench b;
+    b.ctl.configure(p.tune());
+    CliCapture port;
+    CopterCli cli(p, b.ctl, port);
+    TEST_ASSERT_TRUE(cli.enter());
+    port.take();
+    cli.execute("camera");
+    TEST_ASSERT_TRUE(has(port.take(), "нет"));
+    cam::Camera camera;
+    cli.setCamera(&camera);
+    camera.keys.configure(cam::PwmConfig());
+    camera.pwmReady = true;
+    cam::Camera::Inputs in;
+    in.linkOk = true;
+    uint8_t out[cam::RcDevice::OUT_MAX];
+    camera.tick(100, in, out);
+    cli.execute("camera key left 20");
+    std::string text = port.take();
+    TEST_ASSERT_TRUE_MESSAGE(has(text, "LEFT 1.20"), text.c_str());   // 3.3 · 27/(27+47)
+    TEST_ASSERT_EQUAL(cam::Key::LEFT, camera.keys.pressed());
+    camera.tick(299, in, out);
+    TEST_ASSERT_EQUAL(cam::Key::LEFT, camera.keys.pressed());
+    camera.tick(300, in, out);   // 180 + 20 мс
+    TEST_ASSERT_EQUAL(cam::Key::NONE, camera.keys.pressed());
+    cli.execute("camera key middle");
+    TEST_ASSERT_TRUE(has(port.take(), "ENTER|LEFT"));
+    cli.execute("camera wifi");
+    TEST_ASSERT_TRUE(has(port.take(), "не на связи"));
+    camera.uartOpen = true;
+    camera.device.begin(cam::RcDevice::Config(), 300);
+    TEST_ASSERT_EQUAL_UINT32(3, camera.tick(301, in, out));
+    camReply(camera.device, { 0x01, 0x03, 0x00 }, 302);
+    cli.execute("camera");
+    text = port.take();
+    TEST_ASSERT_TRUE_MESSAGE(has(text, "RunCam: READY (протокол 1, features 0x0003"), text.c_str());
+    cli.execute("camera mode");
+    TEST_ASSERT_TRUE(has(port.take(), "не умеет mode"));
+    cli.execute("camera power");
+    TEST_ASSERT_TRUE(has(port.take(), "power отправлено"));
+    TEST_ASSERT_EQUAL_UINT32(4, camera.tick(303, in, out));
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[2]);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -13349,6 +13660,11 @@ int main()
     RUN_TEST(test_led_render_status);
     RUN_TEST(test_led_overlays_and_profiles);
     RUN_TEST(test_led_ws2812_encode);
+    RUN_TEST(test_camera_pwm_keys_like_bf);
+    RUN_TEST(test_camera_rcdevice_handshake);
+    RUN_TEST(test_camera_rcdevice_boxes);
+    RUN_TEST(test_camera_rcdevice_five_key_menu);
+    RUN_TEST(test_camera_params_boxes_cli);
     RUN_TEST(test_cli_led_diff_and_flash);
     return UNITY_END();
 }

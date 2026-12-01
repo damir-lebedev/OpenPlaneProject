@@ -107,6 +107,7 @@ class Board:
         self.beeper_inverted = False
         self.led = None
         self.led_strip = None
+        self.camera_control = None
         self.usb_detect = None
         self.pinio = {}             # номер -> пин
         self.pinio_box = {}         # номер -> режим BF (40 = USER1…)
@@ -192,7 +193,7 @@ def parse_config_h(text, board):
     simple = {
         "GYRO_1_CS_PIN": "gyro_cs", "GYRO_1_EXTI_PIN": "gyro_exti", "MAX7456_SPI_CS_PIN": "osd_cs",
         "FLASH_CS_PIN": "flash_cs", "ADC_VBAT_PIN": "adc_vbat", "ADC_CURR_PIN": "adc_curr",
-        "ADC_RSSI_PIN": "adc_rssi", "BEEPER_PIN": "beeper", "LED0_PIN": "led", "LED_STRIP_PIN": "led_strip",
+        "ADC_RSSI_PIN": "adc_rssi", "BEEPER_PIN": "beeper", "LED0_PIN": "led", "LED_STRIP_PIN": "led_strip", "CAMERA_CONTROL_PIN": "camera_control",
         "USB_DETECT_PIN": "usb_detect",
     }
     for key, attr in simple.items():
@@ -249,7 +250,7 @@ def parse_config_h(text, board):
 RESOURCE_KEYS = {
     "GYRO_CS": "gyro_cs", "GYRO_EXTI": "gyro_exti", "OSD_CS": "osd_cs", "FLASH_CS": "flash_cs",
     "SDCARD_CS": "sdcard_cs", "ADC_BATT": "adc_vbat", "ADC_CURR": "adc_curr", "ADC_RSSI": "adc_rssi", "BEEPER": "beeper",
-    "LED_STRIP": "led_strip", "USB_DETECT": "usb_detect",
+    "LED_STRIP": "led_strip", "CAMERA_CONTROL": "camera_control", "USB_DETECT": "usb_detect",
 }
 
 
@@ -546,6 +547,7 @@ def generate(board, baro=None, source_note=""):
     w("#define OPB_BEEPER_INVERTED {}".format(1 if board.beeper_inverted else 0))
     w("#define OPB_LED {}".format(c_pin(board.led)))
     w("#define OPB_LED_STRIP {}".format(c_pin(board.led_strip)))
+    w("#define OPB_CAMERA_CONTROL {}".format(c_pin(board.camera_control)))
     w("#define OPB_USB_DETECT {}".format(c_pin(board.usb_detect)))
     w("")
     w("// PINIO 1…4: ножка, режим BF, который её включает (40 — USER1…43 — USER4;")

@@ -119,6 +119,7 @@ public:
     void setEscSensor(const copter::EscSensor* s) { link.setEscSensor(s); }
     // Регуляторы DShot: dshotprog в CLI, «dshot» приложения, MSP2_SEND_DSHOT_COMMAND.
     void setEscCommands(copter::IEscCommands* e) { cli.setEscCommands(e); }
+    void setCamera(copter::cam::Camera* c) { cli.setCamera(c); }
     // SPI-флеш ящика (F405) — для flash_info.
     void setFlashChip(const SpiNorFlash* f) { flashChip = f; }
     // Чёрный ящик: 'k' и команды ПК "bb …" (telemetry/CopterBlackBox.h).

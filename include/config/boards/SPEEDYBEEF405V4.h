@@ -96,6 +96,7 @@
 #define OPB_BEEPER_INVERTED 1
 #define OPB_LED PC13
 #define OPB_LED_STRIP PA8
+#define OPB_CAMERA_CONTROL PB14
 #define OPB_USB_DETECT -1
 
 // PINIO 1…4: ножка, режим BF, который её включает (40 — USER1…43 — USER4;

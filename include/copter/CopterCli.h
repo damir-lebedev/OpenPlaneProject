@@ -103,6 +103,8 @@ namespace copter
         const KeyValueStore* store() const { return kv; }
         // Регуляторы DShot (main_copter.cpp); нет — dshotprog недоступна.
         void setEscCommands(IEscCommands* e) { esc = e; }
+        void setCamera(cam::Camera* c) { camera = c; }   // 156: команда camera
+        cam::Camera* cameraControl() const { return camera; }
         bool dshotCommandsAvailable() const { return esc && esc->commandsAvailable(); }
         // P63: какие UART разведены на плате (main_copter.cpp); пусто — порты не настраиваются.
         void setBoardUarts(const BoardUarts& b) { boardPorts = b; }
@@ -355,6 +357,7 @@ namespace copter
             else if (is(cmd, "melody")) cmdMelody(args);
             else if (is(cmd, "motor")) cmdMotor(args);
             else if (is(cmd, "dshotprog")) cmdDshotprog(args);
+            else if (is(cmd, "camera")) cmdCamera(args);
             else if (is(cmd, "rc_smoothing_info")) cmdRcSmoothingInfo();
             else if (is(cmd, "vtx_info")) port.printVtxInfo();
             else if (is(cmd, "dshot_telemetry_info")) port.printDshotTelemetry();
@@ -432,9 +435,23 @@ namespace copter
             print("vtx [№ канал полоса канал_VTX мощность от до] · vtx_info — видеопередатчик с тумблера · что он ответил\r\n");
             print("beeper [list | [-]УСЛОВИЕ | [-]ALL] — что пищит (- — выключить) · beacon [-]RX_LOST|RX_SET — маяк моторами\r\n");
             print("melody [stop] — сыграть beeper_melody раз (без ARM) или замолчать\r\n");
+            print("camera [key ENTER|LEFT|UP|RIGHT|DOWN [мс] | wifi | power | mode | rec | stop] — камера: провод CC · RunCam по UART\r\n");
             print("rc_smoothing_info — частота кадров приёмника и сглаживание стиков\r\n");
             print("save — сохранить и пересчитать настройку · defaults [nosave] — всё по умолчанию\r\n");
             print("status · tasks · version · exit (несохранённое отменяется)\r\n");
+        }
+
+        // ---- 156: камера (copter/CameraControl.h) ----
+        void cmdCamera(const char* args)
+        {
+            if (!camera)
+            {
+                print("camera: управления камерой в этой сборке нет\r\n");
+                return;
+            }
+            char text[160];
+            camera->command(args, ctl.isArmed(), text, sizeof(text));
+            print("%s\r\n", text);
         }
 
         // ---- проверка моторов (BF: motor <index> <value>) ----
@@ -1443,6 +1460,7 @@ namespace copter
             return p;
         }
         IEscCommands* esc = nullptr;
+        cam::Camera* camera = nullptr;
         BoardUarts boardPorts;
         const char* version = "OpenPlane copter";
         bool open = false;

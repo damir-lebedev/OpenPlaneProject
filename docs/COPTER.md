@@ -470,7 +470,12 @@ BF его не назначает, а инвертор SBUS стоит толь�
 | `ledstrip_visual_beeper` · `ledstrip_visual_beeper_color` | общая | `OFF`/`ON` · 0–15 | `OFF` · 1 | лента вспыхивает с пищалкой (цвет палитры) |
 | `ledstrip_grb_rgb` · `ledstrip_brightness` | общая | `GRB`, `RGB`, `GRBW` · 5–100 % | `GRB` · 100 | порядок цветов (WS2812B — GRB; GRBW — SK6812 RGBW, до 24 светодиодов) · яркость |
 | `ledstrip_rainbow_delta` · `ledstrip_rainbow_freq` | общая | 0–359° · 1–2000 °/с | 0 · 120 | надстройка «радуга» (Y): сдвиг оттенка между соседями и скорость |
-| `serial_rx_uart` · `serial_gps_uart` · `serial_msp_uart` · `serial_esc_uart` · `serial_vtx_uart` · `serial_tlm_uart` | общая | 0–8 (UART1…UART8), 0 — нет | из заголовка платы (как `serial` в её дампе BF) | что на каком UART: приёмник, GPS, MSP (очки), телеметрия ESC (провод TLM регуляторов, см. ниже), провод SmartAudio/Tramp; после `save` и перезагрузки; в `diff` — строками `serial`, как в BF |
+| `camera_control_mode` | общая | `HARDWARE_PWM`, `SOFTWARE_PWM`, `DAC` | `HARDWARE_PWM` | провод CC к камере; у нас все три — аппаратный ШИМ ~7.8 кГц |
+| `camera_control_ref_voltage` · `camera_control_internal_resistance` | общая | 200–400 ×10 мВ · 10–1000 ×100 Ом | 330 · 470 | провод CC: напряжение входа камеры в покое и её подтяжка (3.30 В, 47 кОм) |
+| `camera_control_button_resistance` | общая | пять чисел 0–9999 ×100 Ом | `450,270,150,68,0` | резисторы кнопок ENTER, LEFT, UP, RIGHT, DOWN в камере |
+| `camera_control_key_delay` · `camera_control_inverted` | общая | 100–500 мс · `OFF`/`ON` | 180 · `OFF` | сколько держать кнопку; ШИМ наоборот (транзистор на плате) |
+| `rcdevice_init_dev_attempts` · `rcdevice_init_dev_attempt_interval` | общая | 0–10 · 0–5000 мс | 6 · 1000 | камера RunCam по UART: сколько раз спросить «кто ты» при включении и пауза |
+| `serial_rx_uart` · `serial_gps_uart` · `serial_msp_uart` · `serial_esc_uart` · `serial_vtx_uart` · `serial_tlm_uart` · `serial_rcdevice_uart` | общая | 0–8 (UART1…UART8), 0 — нет | из заголовка платы (как `serial` в её дампе BF) | что на каком UART: приёмник, GPS, MSP (очки), телеметрия ESC (провод TLM регуляторов, см. ниже), провод SmartAudio/Tramp; после `save` и перезагрузки; в `diff` — строками `serial`, как в BF |
 | `beeper_inversion` · `beeper_od` · `beeper_frequency` | общая | `OFF`/`ON` · `OFF`/`ON` · 0–16000 Гц | от платы · `OFF` · 0 | пищалка пищит высоким уровнем · открытый сток · 0 — активная, иначе частота пассивной |
 | `blackbox_device` | общая | `NONE`, `SPIFLASH`, `SDCARD`, `SERIAL` | `SPIFLASH` у F405, `SDCARD` у H743 | куда писать чёрный ящик; пишет, только если выбран носитель этой платы (`SERIAL` принимается из diff BF, но не пишет) |
 | `blackbox_mode` | общая | `NORMAL`, `MOTOR_TEST`, `ALWAYS` | `NORMAL` | когда писать: пока ARM, пока крутятся моторы, всегда |
@@ -844,6 +849,39 @@ Studio — вкладка «Подстройки» (наборы «Фриста�
 - Режим VTX PIT MODE — PIT (на земле не мешать другим), USER2 у GETFUN —
   питание 12 В передатчика целиком. Передатчик не отвечает — `status`
   пишет «VTX: не отвечает»; тогда частоту и мощность ставят кнопками на нём.
+
+### Камера: кнопки и меню с пульта
+
+Два способа, как в Betaflight; оба — только без ARM (кроме записи):
+
+- **Провод CC** — с площадки CC платы (SpeedyBee F405 V4 — PB14, V3 — PB3;
+  из дампа BF `resource CAMERA_CONTROL`) на вход OSD камеры. Прошивка
+  «нажимает» кнопку джойстика камеры ШИМ-ом через RC-фильтр: напряжение
+  кнопки = опорное · Rкнопки / (Rкнопки + Rвнутр), настройки
+  `camera_control_*` — имена и умолчания BF. Жесты (газ в центре): рыск
+  вправо — ENTER, крен влево/вправо — LEFT/RIGHT, тангаж от себя/на себя —
+  UP/DOWN; газ внизу + тангаж от себя — UP на 2 с (меню у многих камер).
+  Держишь стик — нажатия идут раздельно, с паузой 150 мс.
+- **RunCam Device по UART** (Split, Hybrid, Thumb…): `serial_rcdevice_uart`
+  или `serial N 16384 …`, 115200, оба провода. При включении прошивка
+  спрашивает камеру «кто ты» (`rcdevice_init_dev_*`), в ответе — что она
+  умеет. Режимы **CAMERA CONTROL 1/2/3** — кнопка Wi-Fi, кнопка питания
+  (запись; работает и с ARM), смена режима — по включению тумблера, один
+  раз. Меню камеры стиками: газ в центре + рыск вправо — открыть, в меню
+  рыск вправо — SET, крен/тангаж — стрелки, рыск влево — закрыть; пока
+  меню открыто, команды стиками и меню OSD молчат.
+
+```text
+# camera                      ← что есть: CC, RunCam (READY, features)
+# camera key LEFT             ← нажать кнопку проводом CC
+# camera power                ← кнопка питания RunCam (wifi, mode, rec, stop)
+```
+
+В Studio — вкладка «Видео», карточка «Камера»: шкала напряжений кнопок,
+«нажать» с платы, кнопки RunCam и картинки жестов. Старый протокол RunCam
+Split 1 (0x55 … 0xAA) не поддержан. Номер режима FPV ANGLE MIX исправлен
+на 30, как в BF (был 32 — это CAMERA CONTROL 1): тумблер FPV ANGLE MIX,
+назначенный в Studio раньше, назначить заново.
 
 ## OSD и пищалка
 

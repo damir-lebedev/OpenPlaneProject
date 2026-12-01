@@ -33,8 +33,9 @@ namespace copter
         ESC_SENSOR,
         VTX,
         TELEMETRY,   // 119: SmartPort или iBUS (tlm_protocol), один провод — TX
+        RCDEVICE,    // 156: камера RunCam (протокол RunCam Device)
     };
-    constexpr uint8_t PORT_ROLES = 6;
+    constexpr uint8_t PORT_ROLES = 7;
     constexpr uint8_t MAX_UARTS = 8;        // UART1…UART8
     constexpr uint8_t SERIAL_VCP_ID = 20;   // USB в `serial` BF
 
@@ -48,6 +49,7 @@ namespace copter
         constexpr uint32_t VTX_SMARTAUDIO = 1u << 11;
         constexpr uint32_t TELEMETRY_IBUS = 1u << 12;
         constexpr uint32_t VTX_TRAMP = 1u << 13;
+        constexpr uint32_t RCDEVICE = 1u << 14;
         constexpr uint32_t VTX_MSP = 1u << 17;
     }
 
@@ -78,6 +80,7 @@ namespace copter
               SerialFunction::VTX_SMARTAUDIO | SerialFunction::VTX_TRAMP, false, true },
             { "телеметрия в пульт (SmartPort/iBUS)", SerialFunction::TELEMETRY_SMARTPORT,
               SerialFunction::TELEMETRY_SMARTPORT | SerialFunction::TELEMETRY_IBUS, false, true },
+            { "камера RunCam", SerialFunction::RCDEVICE, SerialFunction::RCDEVICE, true, true },
         };
         const uint8_t i = static_cast<uint8_t>(r);
         return table[i < PORT_ROLES ? i : 0];

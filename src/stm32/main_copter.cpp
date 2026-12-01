@@ -55,6 +55,7 @@
 #include "hal/stm32/Stm32Board.h"
 #include "hal/stm32/Stm32FlashStorage.h"
 #include "hal/stm32/Stm32MotorOutput.h"
+#include "hal/stm32/Stm32CameraControl.h"
 #include "hal/stm32/Stm32LedStrip.h"
 #include "hal/stm32/Stm32SpiBus.h"
 #include "hal/stm32/Stm32TelemetryPort.h"
@@ -446,6 +447,39 @@ static copter::led::Renderer ledRenderer;
 static copter::led::Settings ledSettings;
 static uint32_t lastLedMs = 0;
 
+// 156 · Камера (copter/CameraControl.h): провод CC — ШИМ на площадке
+// CAMERA_CONTROL, RunCam Device — по UART serial_rcdevice_uart.
+// Таймер и UART — из кучи и только если назначены: у F405 ОЗУ на пределе,
+// а буферы Uart — больше килобайта.
+static Stm32CameraControl* cameraPwm = nullptr;
+static Stm32EscSensorPort* rcDevicePort = nullptr;   // простой UART, как у провода телеметрии ESC
+static copter::cam::Camera camera;
+static uint32_t lastCameraMs = 0;
+
+// Раз в мс из handleSticks: жесты стиков, режимы CAMERA CONTROL 1–3, ответ камеры.
+static void updateCamera(const copter::CopterRc& rc, bool blocked)
+{
+    using namespace copter;
+    const uint32_t now = millis();
+    if (now == lastCameraMs || (!camera.pwmReady && !camera.uartOpen)) return;
+    lastCameraMs = now;
+    int c;
+    while (rcDevicePort && (c = rcDevicePort->read()) >= 0) camera.device.feed(static_cast<uint8_t>(c), now);
+    cam::Camera::Inputs in;
+    in.linkOk = rc.linkOk;
+    in.armed = copterController.isArmed();
+    in.blocked = blocked;
+    in.sticks = cam::sticksOf(rc, static_cast<uint16_t>(copterParams.value(PARAM_MIN_CHECK)),
+                              static_cast<uint16_t>(copterParams.value(PARAM_MAX_CHECK)));
+    in.box[0] = rxInput.isActive(BOX_CAMERA1);
+    in.box[1] = rxInput.isActive(BOX_CAMERA2);
+    in.box[2] = rxInput.isActive(BOX_CAMERA3);
+    uint8_t out[cam::RcDevice::OUT_MAX];
+    const size_t n = camera.tick(now, in, out);
+    if (n && rcDevicePort) rcDevicePort->write(out, n);
+    if (camera.pwmReady) cameraPwm->setDuty(camera.keys.duty());
+}
+
 static void readLedSettings()
 {
     using namespace copter;
@@ -514,6 +548,7 @@ static void updateLedStrip(const copter::CopterRc& rc)
 static void applySettings()
 {
     readLedSettings();
+    camera.keys.configure(copterParams.cameraControl());
     {
         int16_t zero[3];
         accZeroDone = false;
@@ -1167,8 +1202,9 @@ static bool handleSticks(copter::CopterRc& rc)
     const float dt = lastStickUs ? fminf(0.1f, (now - lastStickUs) * 1e-6f) : 0.001f;
     lastStickUs = now;
     const bool armed = copterController.isArmed();
-    // меню в очках: стики — его, команды стиками молчат
-    switch (osdMenu.update(rc, armed, dt, copterParams))
+    // меню камеры RunCam открыто — стики его; меню в очках: стики — его, команды стиками молчат
+    const bool cameraMenu = camera.inMenu();
+    switch (cameraMenu ? OsdMenu::Exit::NONE : osdMenu.update(rc, armed, dt, copterParams))
     {
         case OsdMenu::Exit::SAVE:
             copterConsole.saveSettings();
@@ -1178,8 +1214,9 @@ static bool handleSticks(copter::CopterRc& rc)
         case OsdMenu::Exit::NONE: break;
     }
     const bool disabled = rxInput.isActive(BOX_STICK_COMMANDS_DISABLE) || copterConsole.cliActive() || osdMenu.isOpen();
+    updateCamera(rc, disabled);
     const StickCommand cmd = stickCommands.update(rc, armed, copterController.getStatus().airborne,
-                                                  rc.mode != CopterMode::ACRO, disabled, dt);
+                                                  rc.mode != CopterMode::ACRO, disabled || cameraMenu, dt);
     const bool armSwitch = rc.armSwitch;
     if (!armed && (dshotBeacon.holdArm(millis()) || melodyPlayer.holdArm(millis()))) rc.armSwitch = false;
     runStickCommand(cmd);
@@ -1755,9 +1792,28 @@ static void setupPorts()
     }
     escSensor.configure(escOpen ? copterController.getTune().frame.count : 0,
                         copterParams.value(copter::PARAM_ESC_SENSOR_CURRENT_OFFSET) * 0.001f);
-    Serial.printf("Порты: приёмник UART%u, GPS UART%u, MSP UART%u, ESC UART%u, VTX UART%u, телеметрия UART%u %s (0 — нет; serial — как в BF)\n",
+    // 156: камера RunCam — 115200, RX и TX
+    const uint8_t camUart = m[copter::PortRole::RCDEVICE];
+    if (camUart && !rcDevicePort) rcDevicePort = new (std::nothrow) Stm32EscSensorPort();
+    camera.uartOpen = camUart && rcDevicePort &&
+                      rcDevicePort->open(Config::PORT_UART_RX[camUart], Config::PORT_UART_TX[camUart], false,
+                                         copter::cam::rcdev::BAUD);
+    if (camera.uartOpen)
+    {
+        copter::cam::RcDevice::Config dc;
+        dc.attempts = static_cast<uint8_t>(copterParams.value(copter::PARAM_RCDEVICE_INIT_DEV_ATTEMPTS));
+        dc.intervalMs = static_cast<uint16_t>(copterParams.value(copter::PARAM_RCDEVICE_INIT_DEV_ATTEMPT_INTERVAL));
+        camera.device.begin(dc, millis());
+    }
+    else
+    {
+        if (rcDevicePort) rcDevicePort->close();
+        camera.device.stop();
+        if (camUart) Serial.printf("Порты: камера RunCam на UART%u — не открылся (нет памяти или ножек).\n", camUart);
+    }
+    Serial.printf("Порты: приёмник UART%u, GPS UART%u, MSP UART%u, ESC UART%u, VTX UART%u, телеметрия UART%u %s, камера UART%u (0 — нет; serial — как в BF)\n",
                   m[copter::PortRole::RX], m[copter::PortRole::GPS], m[copter::PortRole::MSP],
-                  m[copter::PortRole::ESC_SENSOR], vtxUart, tlmUart, smartPort ? "SmartPort" : "iBUS");
+                  m[copter::PortRole::ESC_SENSOR], vtxUart, tlmUart, smartPort ? "SmartPort" : "iBUS", camUart);
 }
 
 static void setupCopter(KeyValueStore& store)
@@ -1863,6 +1919,19 @@ static void setupCopter(KeyValueStore& store)
         else
             Serial.printf("LED-лента: на площадке нет свободного таймера с DMA (таймеры моторов заняты).\n");
     }
+    if (Config::BOARD_CAMERA_CONTROL >= 0)
+    {
+        uint16_t busy = motors.timersInUse();
+        if (ledStrip.isReady()) busy = static_cast<uint16_t>(busy | 1u << ledStrip.timer());
+        camera.keys.configure(copterParams.cameraControl());
+        if (!cameraPwm) cameraPwm = new (std::nothrow) Stm32CameraControl();
+        camera.pwmReady = cameraPwm && cameraPwm->begin(Config::BOARD_CAMERA_CONTROL, busy, camera.keys.duty());
+        if (camera.pwmReady)
+            Serial.printf("Камера: провод CC — TIM%u CH%u.\n", cameraPwm->timer(), cameraPwm->channel());
+        else
+            Serial.printf("Камера: у площадки CC нет свободного таймера (заняты моторами и лентой).\n");
+    }
+    copterConsole.setCamera(&camera);
     copterConsole.setMotorTelemetry(&motors.dshotOutput());
     copterConsole.setEscSensor(&escSensor);
     if (copter::isDshot(escAtBoot)) copterConsole.setEscCommands(&motors.dshotOutput());

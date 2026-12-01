@@ -185,6 +185,11 @@ public:
             doMelody(args);
             return true;
         }
+        if (strcmp(cmd, "camera") == 0)
+        {
+            doCamera(args);
+            return true;
+        }
         if (strcmp(cmd, "tone") == 0)
         {
             doTone(args);
@@ -1079,6 +1084,34 @@ private:
             ++n;
         }
         if (n == 0) sendError("note", "note N|all Гц [N Гц…]");
+    }
+
+    // 156: camera — что с камерой; camera key ИМЯ [мс] | wifi | power | mode | rec | stop — нажать
+    // (copter/CameraControl.h). Ответ — "@camera {cc, key, uart, state, ver, features, menu}".
+    void doCamera(const char* args)
+    {
+        copter::cam::Camera* c = cli.cameraControl();
+        if (!c)
+        {
+            sendError("camera", "управления камерой в этой сборке нет");
+            return;
+        }
+        if (args && *args)
+        {
+            char text[160];
+            if (!c->command(args, ctl.isArmed(), text, sizeof(text)))
+            {
+                sendError("camera", text);
+                return;
+            }
+        }
+        char line[192];
+        JsonWriter w(line, sizeof(line));
+        w.add("@camera {\"cc\":%s,\"key\":\"%s\",\"uart\":%s,\"state\":\"%s\",\"ver\":%u,\"features\":%u,\"menu\":%s}\n",
+              c->pwmReady ? "true" : "false", copter::cam::keyName(c->keys.pressed()), c->uartOpen ? "true" : "false",
+              c->uartOpen ? copter::cam::stateName(c->device.status()) : "OFF", c->device.protocolVersion(),
+              c->device.features(), c->inMenu() ? "true" : "false");
+        send(w);
     }
 
     // melody — сыграть beeper_melody раз, melody stop — замолчать.

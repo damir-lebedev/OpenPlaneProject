@@ -504,7 +504,7 @@ namespace Config
 
     // P63 · Порты коптера: какие UART разведены (номер 1…8 → ножки TX/RX,
     // −1 — нет) и что на каком по умолчанию — {приёмник, GPS, MSP, телеметрия
-    // ESC, VTX, телеметрия в пульт}, 0 — нигде. Меняется настройками serial_*_uart и командой
+    // ESC, VTX, телеметрия в пульт, камера RunCam}, 0 — нигде. Меняется настройками serial_*_uart и командой
     // `serial` без пересборки (copter/SerialPorts.h). Matek H743 — как таргет
     // MATEKH743 у BF (UART5 нет: его ножки у SD-карты); DevEBox — только три
     // разведённых UART (UART1 PA9/PA10 — консоль).
@@ -516,24 +516,24 @@ namespace Config
                                           BOARD_UART_TX[4], BOARD_UART_TX[5], BOARD_UART_TX[6], -1, -1 };
     constexpr int16_t PORT_UART_RX[9] = { -1, BOARD_UART_RX[1], BOARD_UART_RX[2], BOARD_UART_RX[3],
                                           BOARD_UART_RX[4], BOARD_UART_RX[5], BOARD_UART_RX[6], -1, -1 };
-    constexpr uint8_t PORT_DEFAULT[6] = { OPB_UART_RX, OPB_UART_GPS, OPB_UART_MSP, OPB_UART_ESC_SENSOR, OPB_UART_VTX, OPB_UART_TLM };
+    constexpr uint8_t PORT_DEFAULT[7] = { OPB_UART_RX, OPB_UART_GPS, OPB_UART_MSP, OPB_UART_ESC_SENSOR, OPB_UART_VTX, OPB_UART_TLM, 0 };
     // 117: ножка внешнего инвертора входа RX (INVERTER_PIN_UARTn у BF), −1 — нет
     constexpr int16_t PORT_UART_INVERTER[9] = { -1, OPB_UART1_INVERTER, OPB_UART2_INVERTER, OPB_UART3_INVERTER,
                                                 OPB_UART4_INVERTER, OPB_UART5_INVERTER, OPB_UART6_INVERTER, -1, -1 };
 #elif defined(BOARD_MATEK_H743)
     constexpr int16_t PORT_UART_TX[9] = { -1, PA9, PD5, PD8, PB9, -1, PC6, PE8, PE1 };
     constexpr int16_t PORT_UART_RX[9] = { -1, PA10, PD6, PD9, PB8, -1, PC7, PE7, PE0 };
-    constexpr uint8_t PORT_DEFAULT[6] = { 6, 2, 7, 0, 0, 0 };
+    constexpr uint8_t PORT_DEFAULT[7] = { 6, 2, 7, 0, 0, 0, 0 };
     constexpr int16_t PORT_UART_INVERTER[9] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };   // инверсия — в самом UART
 #elif defined(BOARD_STM32H743)
     constexpr int16_t PORT_UART_TX[9] = { -1, -1, -1, PD8, PD1, -1, -1, PE8, -1 };
     constexpr int16_t PORT_UART_RX[9] = { -1, -1, -1, PD9, PD0, -1, -1, PE7, -1 };
-    constexpr uint8_t PORT_DEFAULT[6] = { 7, 3, 4, 0, 0, 0 };
+    constexpr uint8_t PORT_DEFAULT[7] = { 7, 3, 4, 0, 0, 0, 0 };
     constexpr int16_t PORT_UART_INVERTER[9] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 #else
     constexpr int16_t PORT_UART_TX[9] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
     constexpr int16_t PORT_UART_RX[9] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
-    constexpr uint8_t PORT_DEFAULT[6] = { 0, 0, 0, 0, 0, 0 };
+    constexpr uint8_t PORT_DEFAULT[7] = { 0, 0, 0, 0, 0, 0, 0 };
     constexpr int16_t PORT_UART_INVERTER[9] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 #endif
 
@@ -583,6 +583,10 @@ namespace Config
 #define OPB_LED_STRIP -1
 #endif
     constexpr int16_t BOARD_LED_STRIP = OPB_LED_STRIP;   // площадка LED-ленты WS2812 (155) @fixed
+#if !defined(OPB_CAMERA_CONTROL)
+#define OPB_CAMERA_CONTROL -1
+#endif
+    constexpr int16_t BOARD_CAMERA_CONTROL = OPB_CAMERA_CONTROL;   // площадка CC к камере (156) @fixed
 #elif defined(BOARD_MATEK_H743)
     // Matek H743 (WING/SLIM V3, SLIM V4 — распиновка та же): как таргет
     // MATEKH743 у Betaflight и hwdef MatekH743 у ArduPilot. OSD AT7456E — SPI2,
@@ -612,6 +616,7 @@ namespace Config
     constexpr int16_t BOARD_GYRO2_MOSI = PE14;  // @fixed
     constexpr int16_t BOARD_GYRO2_CS = PE11;    // @fixed
     constexpr int16_t BOARD_LED_STRIP = PA8;    // площадка LED (TIM1 CH1), как у BF @fixed
+    constexpr int16_t BOARD_CAMERA_CONTROL = -1;   // площадки CC в таргете нет @fixed
 #else
     constexpr int16_t BOARD_VTX_PIN = -1;  // @fixed
     constexpr int16_t BOARD_PINIO_PINS[4] = { -1, -1, -1, -1 };
@@ -634,6 +639,7 @@ namespace Config
     constexpr int16_t BOARD_GYRO2_MOSI = -1;  // @fixed
     constexpr int16_t BOARD_GYRO2_CS = -1;    // @fixed
     constexpr int16_t BOARD_LED_STRIP = -1;   // LED-ленты нет @fixed
+    constexpr int16_t BOARD_CAMERA_CONTROL = -1;   // провода CC нет @fixed
 #endif
 
 

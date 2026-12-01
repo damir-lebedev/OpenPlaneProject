@@ -1598,6 +1598,54 @@ void test_rx_telemetry_ibus_and_smartport_port()
     TEST_ASSERT_FALSE(tlmPort.isOpen());
 }
 
+// 156: камера RunCam по UART — запрос «кто ты», ответ, кнопка записи с тумблера CAMERA CONTROL 2.
+void test_runcam_device_on_uart()
+{
+    uint8_t uart = 0;
+    for (uint8_t n = 1; n <= 8 && !uart; ++n)
+        if (Config::PORT_UART_RX[n] >= 0 && Config::PORT_UART_TX[n] >= 0 && !fake::uartByRx(Config::PORT_UART_RX[n])) uart = n;
+    TEST_ASSERT_TRUE_MESSAGE(uart, "нет свободного UART");
+    if (!rcDevicePort) rcDevicePort = new Stm32EscSensorPort();
+    TEST_ASSERT_TRUE(rcDevicePort->open(Config::PORT_UART_RX[uart], Config::PORT_UART_TX[uart], false, 115200));
+    camera.uartOpen = true;
+    copter::cam::RcDevice::Config dc;
+    camera.device.begin(dc, millis());
+    RcChannels rc;
+    run(rc, 0.05);
+    HardwareSerial& cam = port(Config::PORT_UART_RX[uart]);
+    const std::string ask = cam.takeTx();
+    TEST_ASSERT_EQUAL(3, static_cast<int>(ask.size()));
+    TEST_ASSERT_EQUAL_HEX8(0xCC, static_cast<uint8_t>(ask[0]));
+    TEST_ASSERT_EQUAL_HEX8(0x00, static_cast<uint8_t>(ask[1]));
+    uint8_t reply[5] = { 0xCC, 0x01, 0x0B, 0x00, 0 };   // питание, Wi-Fi, 5 кнопок
+    reply[4] = copter::cam::rcdev::crc(reply, 4);
+    cam.pushRx(reply, 5);
+    run(rc, 0.05);
+    TEST_ASSERT_EQUAL(copter::cam::RcDevice::State::READY, camera.device.status());
+    Serial.pushRx("#camera\r\ncamera power\r\nexit\r\n");
+    run(rc, 0.05);
+    const std::string log = takeSerial();
+    TEST_ASSERT_TRUE_MESSAGE(contains(log, "RunCam: READY (протокол 1, features 0x000B)"), log.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(contains(log, "power отправлено"), log.c_str());
+    const std::string sent = cam.takeTx();
+    TEST_ASSERT_EQUAL(4, static_cast<int>(sent.size()));
+    TEST_ASSERT_EQUAL_HEX8(0x01, static_cast<uint8_t>(sent[1]));
+    TEST_ASSERT_EQUAL_HEX8(0x01, static_cast<uint8_t>(sent[2]));
+    // то же из Studio: "@camera" и ошибка — тем же кадром @error
+    host("camera");
+    run(rc, 0.02);
+    std::string app = takeSerial();
+    TEST_ASSERT_TRUE_MESSAGE(contains(app, "@camera {\"cc\":false,\"key\":\"NONE\",\"uart\":true,\"state\":\"READY\",\"ver\":1,\"features\":11,\"menu\":false}"), app.c_str());
+    host("camera mode");
+    run(rc, 0.02);
+    app = takeSerial();
+    TEST_ASSERT_TRUE_MESSAGE(contains(app, "@error {\"cmd\":\"camera\",\"error\":\"camera: камера не умеет mode"), app.c_str());
+    camera.device.stop();
+    camera.uartOpen = false;
+    rcDevicePort->close();
+    takeSerial();
+}
+
 int main()
 {
     wireUpBoard();
@@ -1622,6 +1670,7 @@ int main()
     RUN_TEST(test_dshot_eight_motors_timers_and_af);
     RUN_TEST(test_dshot_bidirectional_telemetry);
     RUN_TEST(test_esc_sensor_wire);
+    RUN_TEST(test_runcam_device_on_uart);
     RUN_TEST(test_esc_protocol_order_and_min_command_from_settings);
     RUN_TEST(test_rx_telemetry_ibus_and_smartport_port);
     return UNITY_END();

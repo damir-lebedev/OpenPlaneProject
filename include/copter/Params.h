@@ -12,6 +12,7 @@
 #include "copter/MotorTracks.h"
 #include "copter/CopterController.h"
 #include "copter/EscGuard.h"
+#include "copter/CameraControl.h"
 #include "copter/LedStrip.h"
 #include "copter/Melody.h"
 #include "copter/Osd.h"
@@ -646,6 +647,7 @@ namespace copter
         PARAM_SERIAL_ESC_UART,
         PARAM_SERIAL_VTX_UART,
         PARAM_SERIAL_TLM_UART,
+        PARAM_SERIAL_RCDEVICE_UART,   // 156: сразу за TLM — portParam() считает от RX
         // 155: LED-лента (copter/LedStrip.h)
         PARAM_LEDSTRIP_PROFILE,
         PARAM_LEDSTRIP_RACE_COLOR,
@@ -659,6 +661,15 @@ namespace copter
         PARAM_LEDSTRIP_BRIGHTNESS,
         PARAM_LEDSTRIP_RAINBOW_DELTA,
         PARAM_LEDSTRIP_RAINBOW_FREQ,
+        // 156: управление камерой (copter/CameraControl.h)
+        PARAM_CAMERA_CONTROL_MODE,
+        PARAM_CAMERA_CONTROL_REF_VOLTAGE,
+        PARAM_CAMERA_CONTROL_KEY_DELAY,
+        PARAM_CAMERA_CONTROL_INTERNAL_RESISTANCE,
+        PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE,
+        PARAM_CAMERA_CONTROL_INVERTED,
+        PARAM_RCDEVICE_INIT_DEV_ATTEMPTS,
+        PARAM_RCDEVICE_INIT_DEV_ATTEMPT_INTERVAL,
         PARAM_COUNT
     };
 
@@ -685,6 +696,7 @@ namespace copter
         static const char* const OFF_ON[] = { "OFF", "ON" };
         static const char* const LED_PROFILES[] = { "RACE", "BEACON", "STATUS" };   // как led::Profile
         static const char* const LED_ORDERS[] = { "GRB", "RGB", "GRBW" };          // как led::ColorOrder
+        static const char* const CAM_MODES[] = { "HARDWARE_PWM", "SOFTWARE_PWM", "DAC" };   // как cam::PwmMode
         static const char* const TLM_PROTOCOLS[] = { "SMARTPORT", "IBUS" };   // как TlmProtocol
         // порядок — как EscProtocol (имена — как motor_pwm_protocol в BF)
         static const char* const ESC_PROTOCOLS[] = { "PWM", "ONESHOT125", "ONESHOT42", "MULTISHOT",
@@ -1595,6 +1607,8 @@ namespace copter
               "UART провода SmartAudio/Tramp видеопередатчика (ножка TX), 0 — нет" },
             { "serial_tlm_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
               "UART телеметрии в пульт по SmartPort или iBUS (tlm_protocol): один провод на ножку TX, 0 — нет" },
+            { "serial_rcdevice_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
+              "UART камеры RunCam (протокол RunCam Device, 115200; RX и TX): кнопки и меню камеры с пульта, 0 — нет" },
             { "ledstrip_profile", kEnum, kMaster, ParamGroup::LED, 0, 2, 2, kTable, "", LED_PROFILES, 3,
               "лента: RACE — один цвет, BEACON — маяк, STATUS — каждый светодиод по строке led" },
             { "ledstrip_race_color", kInt, kMaster, ParamGroup::LED, 0, 15, 3, kTable, "", nullptr, 0,
@@ -1619,6 +1633,22 @@ namespace copter
               "радуга (Y): сдвиг оттенка от светодиода к светодиоду" },
             { "ledstrip_rainbow_freq", kInt, kMaster, ParamGroup::LED, 1, 2000, 120, kTable, "°/с", nullptr, 0,
               "радуга (Y): как быстро бежит оттенок" },
+            { "camera_control_mode", kEnum, kMaster, ParamGroup::VTX, 0, 2, 0, kTable, "", CAM_MODES, 3,
+              "провод CC к камере: как «нажимать» кнопки (у нас все три — аппаратный ШИМ ~7.8 кГц)" },
+            { "camera_control_ref_voltage", kInt, kMaster, ParamGroup::VTX, 200, 400, 330, kTable, "×10 мВ", nullptr, 0,
+              "провод CC: напряжение на входе камеры в покое (330 — 3.30 В)" },
+            { "camera_control_key_delay", kInt, kMaster, ParamGroup::VTX, 100, 500, 180, kTable, "мс", nullptr, 0,
+              "провод CC: сколько держать кнопку при нажатии" },
+            { "camera_control_internal_resistance", kInt, kMaster, ParamGroup::VTX, 10, 1000, 470, kTable, "×100 Ом", nullptr, 0,
+              "провод CC: подтяжка внутри камеры (470 — 47 кОм)" },
+            { "camera_control_button_resistance", kText, kMaster, ParamGroup::VTX, 0, 24, 0, kTable, "×100 Ом", nullptr, 0,
+              "провод CC: резисторы кнопок ENTER,LEFT,UP,RIGHT,DOWN (450,270,150,68,0 — 45 к, 27 к, 15 к, 6.8 к, 0)" },
+            { "camera_control_inverted", kEnum, kMaster, ParamGroup::VTX, 0, 1, 0, kTable, "", OFF_ON, 2,
+              "провод CC: на плате транзистор-инвертор (ШИМ наоборот)" },
+            { "rcdevice_init_dev_attempts", kInt, kMaster, ParamGroup::VTX, 0, 10, 6, kTable, "", nullptr, 0,
+              "камера RunCam: сколько раз спросить «кто ты» при включении (0 — не искать)" },
+            { "rcdevice_init_dev_attempt_interval", kInt, kMaster, ParamGroup::VTX, 0, 5000, 1000, kTable, "мс", nullptr, 0,
+              "камера RunCam: пауза между попытками (камера включается дольше полётника)" },
         };
         static_assert(sizeof(table) / sizeof(table[0]) == PARAM_COUNT, "таблица настроек и ParamId разошлись");
         return table;
@@ -2116,11 +2146,30 @@ namespace copter
             return id == PARAM_RPM_FILTER_WEIGHTS ? "100,100,100"
                    : id == PARAM_ACC_CALIBRATION  ? "0,0,0,0"
                    : id == PARAM_BEEPER_MELODY    ? MELODY_DEFAULT
+                   : id == PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE ? cam::BUTTON_RES_DEFAULT
                                                   : "";
         }
 
         // Сколько букв помещается в строку настройки.
-        static size_t textCapacity(ParamId id) { return id == PARAM_BEEPER_MELODY ? MELODY_TEXT_MAX : NAME_LENGTH; }
+        static size_t textCapacity(ParamId id)
+        {
+            return id == PARAM_BEEPER_MELODY                       ? MELODY_TEXT_MAX
+                   : id == PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE ? sizeof(camButtonText) - 1
+                                                                  : NAME_LENGTH;
+        }
+
+        // camera_control_button_resistance -> PwmConfig (написано не так — умолчание).
+        cam::PwmConfig cameraControl() const
+        {
+            cam::PwmConfig c;
+            c.mode = static_cast<cam::PwmMode>(static_cast<uint8_t>(value(PARAM_CAMERA_CONTROL_MODE)));
+            c.refVoltage = static_cast<uint16_t>(value(PARAM_CAMERA_CONTROL_REF_VOLTAGE));
+            c.keyDelayMs = static_cast<uint16_t>(value(PARAM_CAMERA_CONTROL_KEY_DELAY));
+            c.internalResistance = static_cast<uint16_t>(value(PARAM_CAMERA_CONTROL_INTERNAL_RESISTANCE));
+            cam::parseResistances(text(PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE, 0), c.buttonResistance);
+            c.inverted = value(PARAM_CAMERA_CONTROL_INVERTED) > 0.5f;
+            return c;
+        }
 
         // rpm_filter_weights: "a,b,c" (0..100) -> доли; false — не так написано.
         static bool rpmWeights(const char* s, float out[RPM_HARMONICS_MAX])
@@ -2387,6 +2436,17 @@ namespace copter
                             return false;
                         }
                         if (strcmp(s, MELODY_DEFAULT) == 0) s = "";
+                    }
+                    if (id == PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE && *s)
+                    {
+                        uint16_t r[cam::KEY_COUNT];
+                        if (!cam::parseResistances(s, r))
+                        {
+                            snprintf(error, errorSize, "пять чисел 0..9999 (×100 Ом) через запятую, например 450,270,150,68,0");
+                            return false;
+                        }
+                        snprintf(buf, sizeof(buf), "%u,%u,%u,%u,%u", r[0], r[1], r[2], r[3], r[4]);
+                        s = strcmp(buf, textDefault(id)) == 0 ? "" : buf;
                     }
                     if (id == PARAM_RPM_FILTER_WEIGHTS && *s)
                     {
@@ -2853,6 +2913,7 @@ namespace copter
             memset(pinioBoxText, 0, sizeof(pinioBoxText));
             memset(pinioConfigText, 0, sizeof(pinioConfigText));
             memset(melodyText, 0, sizeof(melodyText));
+            memset(camButtonText, 0, sizeof(camButtonText));
             pidIndex = 0;
             rateIndex = 0;
         }
@@ -3082,6 +3143,7 @@ namespace copter
             if (id == PARAM_PINIO_BOX) return slot == 0 ? pinioBoxText : nullptr;
             if (id == PARAM_PINIO_CONFIG) return slot == 0 ? pinioConfigText : nullptr;
             if (id == PARAM_BEEPER_MELODY) return slot == 0 ? melodyText : nullptr;
+            if (id == PARAM_CAMERA_CONTROL_BUTTON_RESISTANCE) return slot == 0 ? camButtonText : nullptr;
             return nullptr;
         }
         const char* stringSlot(ParamId id, uint8_t slot) const { return const_cast<CopterParams*>(this)->stringSlot(id, slot); }
@@ -3137,6 +3199,7 @@ namespace copter
         char pinioBoxText[NAME_LENGTH + 1] = {};     // pinio_box; пусто — как в файле платы
         char pinioConfigText[NAME_LENGTH + 1] = {};  // pinio_config; пусто — как в файле платы
         char melodyText[MELODY_TEXT_MAX + 1] = {};   // beeper_melody; пусто — MELODY_DEFAULT
+        char camButtonText[25] = {};                 // camera_control_button_resistance; пусто — 450,270,150,68,0
         uint8_t pidIndex = 0;
         uint8_t rateIndex = 0;
     };
