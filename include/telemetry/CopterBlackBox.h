@@ -300,13 +300,11 @@ private:
         uint8_t headingSource = 0xFF;
         uint8_t posFail = 0;     // PosHoldFail::NONE
     } seen;
-    bool utcLogged = false;      // «GPS время» уже записано в этот полёт
 
     bool vehicleArmed() const override { return ctl.isArmed(); }
 
     void onRecordingStart() override
     {
-        utcLogged = false;
         const copter::CopterStatus& s = ctl.getStatus();
         event("состояние: ARM=%s MODE=%s RX=%s БАТАРЕЯ=%.2f В", ctl.isArmed() ? "YES" : "NO", copter::copterModeName(s.mode),
               rx.isSignalLost() ? "LOST" : "OK", static_cast<double>(battery ? battery->volts() : s.volts));
@@ -517,26 +515,7 @@ private:
             seen.gpsFix = gps->getGpsData().fixType;
             event("GPS: фикс %u, спутников %u", seen.gpsFix, gps->getGpsData().numSatellites);
         }
-        if (!utcLogged && gps && gps->isAvailable() && gps->getGpsData().utcUnix)
-        {
-            // дата полёта для журнала пилота (своих часов у платы нет): время этой записи
-            utcLogged = true;
-            const uint32_t u = gps->getGpsData().utcUnix;
-            const long days = static_cast<long>(u / 86400u);
-            const uint32_t sec = u % 86400u;
-            // дни -> дата («civil from days»)
-            const long z = days + 719468L;
-            const long era = z / 146097L;
-            const long doe = z - era * 146097L;
-            const long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-            const long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-            const long mp = (5 * doy + 2) / 153;
-            const unsigned d = static_cast<unsigned>(doy - (153 * mp + 2) / 5 + 1);
-            const unsigned m = static_cast<unsigned>(mp < 10 ? mp + 3 : mp - 9);
-            const unsigned y = static_cast<unsigned>(yoe + era * 400 + (m <= 2 ? 1 : 0));
-            event("GPS время: %04u-%02u-%02u %02u:%02u:%02u UTC", y, m, d, static_cast<unsigned>(sec / 3600u),
-                  static_cast<unsigned>(sec / 60u % 60u), static_cast<unsigned>(sec % 60u));
-        }
+        if (gps && gps->isAvailable()) gpsTimeEventOnce(gps->getGpsData().utcUnix);
         if (home && home->hasHome() != seen.home)
         {
             event(home->hasHome() ? "дом: поставлен" : "дом: сброшен");

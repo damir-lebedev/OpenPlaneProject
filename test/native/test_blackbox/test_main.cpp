@@ -727,7 +727,9 @@ void test_events_mode_sensors_gps_and_features()
     rig.gps.data.fixType = 3;
     rig.gps.data.numSatellites = 9;
     rig.gps.data.timestamp = 1;
+    rig.gps.data.utcUnix = 1796135405u;     // 2026-12-01 14:30:05 UTC — дата полёта для журнала
     rig.run(100);
+    rig.gps.data.utcUnix = 1796135500u;     // время идёт — второй раз не пишется
     rig.rc.set(Channels::SWB, 2000);        // FLAPS
     rig.run(100);
 
@@ -742,6 +744,11 @@ void test_events_mode_sensors_gps_and_features()
     TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "датчики: +IMU"));
     TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "GPS: фикс 3, спутников 9"));
     TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "+FLAPS"));
+    TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "GPS время: 2026-12-01 14:30:05 UTC"));
+    int times = 0;
+    for (const Rec& r : recs)
+        if (r.type == REC_EVENT && r.text().find("GPS время") != std::string::npos) times++;
+    TEST_ASSERT_EQUAL(1, times);
     TEST_ASSERT_TRUE(countType(recs, REC_GPS) >= 1);
     TEST_ASSERT_TRUE(countType(recs, REC_NAV) >= 3);
 }

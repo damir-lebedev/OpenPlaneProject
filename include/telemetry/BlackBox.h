@@ -368,6 +368,7 @@ private:
             seen.gpsFix = gps->getGpsData().fixType;
             event("GPS: фикс %u, спутников %u", seen.gpsFix, gps->getGpsData().numSatellites);
         }
+        if (gps && gps->isAvailable()) gpsTimeEventOnce(gps->getGpsData().utcUnix);
 
         const NavStatus& nav = autopilot.getNavStatus();
         if (nav.homeValid != seen.home)

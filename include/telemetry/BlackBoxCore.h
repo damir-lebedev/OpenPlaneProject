@@ -216,6 +216,8 @@ protected:
     // Запись началась (событие уже записано) — снимок состояния.
     virtual void onRecordingStart() {}
 
+    bool gpsTimeLogged = false;   // «GPS время» уже записано в эту запись (gpsTimeEventOnce)
+
     // Носитель, очередь ringBytes, мьютекс, сверка стёртого, задача записи.
     // false — места для записи нет (ящик выключен) или нет памяти.
     bool beginCore(uint32_t ringBytes, uint8_t* ringMemory)
@@ -333,6 +335,7 @@ protected:
         state = State::Recording;
 
         event("запись: старт (%s)", reason);
+        gpsTimeLogged = false;
         onRecordingStart();
         Serial.printf("BlackBox: запись полёта #%u — %s\n", recordingFlight, reason);
     }
@@ -358,6 +361,31 @@ protected:
         va_start(args, format);
         pushTextV(BlackBoxFormat::REC_EVENT, format, args);
         va_end(args);
+    }
+
+    /**
+     * «GPS время: ГГГГ-ММ-ДД чч:мм:сс UTC» — один раз за запись, как только приёмник дал
+     * подтверждённые дату и время (utcUnix != 0). Своих часов у платы нет: журнал пилота
+     * в Studio берёт дату полёта из этого события.
+     */
+    void gpsTimeEventOnce(uint32_t utcUnix)
+    {
+        if (gpsTimeLogged || !utcUnix) return;
+        gpsTimeLogged = true;
+        const long days = static_cast<long>(utcUnix / 86400u);
+        const uint32_t sec = utcUnix % 86400u;
+        // дни -> дата («civil from days»)
+        const long z = days + 719468L;
+        const long era = z / 146097L;
+        const long doe = z - era * 146097L;
+        const long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        const long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        const long mp = (5 * doy + 2) / 153;
+        const unsigned d = static_cast<unsigned>(doy - (153 * mp + 2) / 5 + 1);
+        const unsigned m = static_cast<unsigned>(mp < 10 ? mp + 3 : mp - 9);
+        const unsigned y = static_cast<unsigned>(yoe + era * 400 + (m <= 2 ? 1 : 0));
+        event("GPS время: %04u-%02u-%02u %02u:%02u:%02u UTC", y, m, d, static_cast<unsigned>(sec / 3600u),
+              static_cast<unsigned>(sec / 60u % 60u), static_cast<unsigned>(sec % 60u));
     }
 
     void pushText(uint8_t type, const char* format, ...)
