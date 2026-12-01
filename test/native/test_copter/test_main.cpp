@@ -24,6 +24,7 @@
 #include "helpers/Osd7456Emulator.h"
 #include "helpers/VtxEmulator.h"
 
+#include "copter/FlightWear.h"
 #include "copter/Adjustments.h"
 #include "copter/AltitudeHold.h"
 #include "copter/Beeper.h"
@@ -13451,6 +13452,39 @@ void test_camera_params_boxes_cli()
     TEST_ASSERT_EQUAL_HEX8(0x01, out[2]);
 }
 
+// P15: вибрации за полёт — RMS разницы сырого и фильтрованного гироскопа по
+// миллиону тактов (блоки float не теряют точность), температура — наибольшая
+void test_flight_wear_vibration_and_esc_temperature()
+{
+    copter::FlightWear w;
+    TEST_ASSERT_FALSE(w.hasVibration());
+    TEST_ASSERT_FALSE(w.hasEscTemperature());
+    const float filt[3] = { 100.0f, -50.0f, 10.0f };
+    for (uint32_t i = 0; i < 1000000; ++i)
+    {
+        // ±3 по крену и ±4 по тангажу: длина вектора 5 °/с
+        const float s = (i & 1) ? 1.0f : -1.0f;
+        const float raw[3] = { filt[0] + 3.0f * s, filt[1] - 4.0f * s, filt[2] };
+        w.addGyro(raw, filt);
+    }
+    TEST_ASSERT_TRUE(w.hasVibration());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 5.0f, w.vibrationDps());
+    const float bad[3] = { NAN, 0.0f, 0.0f };
+    w.addGyro(bad, filt);   // NaN не портит сумму
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 5.0f, w.vibrationDps());
+    w.addEscTemperature(-1);
+    TEST_ASSERT_FALSE(w.hasEscTemperature());
+    w.addEscTemperature(41);
+    w.addEscTemperature(67);
+    w.addEscTemperature(55);
+    TEST_ASSERT_EQUAL(67, w.escTemperatureC());
+    w.reset();
+    TEST_ASSERT_FALSE(w.hasVibration());
+    TEST_ASSERT_FALSE(w.hasEscTemperature());
+    for (uint32_t i = 0; i < copter::FlightWear::MIN_SAMPLES - 1; ++i) w.addGyro(filt, filt);
+    TEST_ASSERT_FALSE(w.hasVibration());   // ARM на столе — не пишем
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -13728,5 +13762,6 @@ int main()
     RUN_TEST(test_camera_rcdevice_five_key_menu);
     RUN_TEST(test_camera_params_boxes_cli);
     RUN_TEST(test_cli_led_diff_and_flash);
+    RUN_TEST(test_flight_wear_vibration_and_esc_temperature);
     return UNITY_END();
 }

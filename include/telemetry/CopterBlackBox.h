@@ -5,6 +5,7 @@
 
 #include "copter/Battery.h"
 #include "copter/CopterController.h"
+#include "copter/FlightWear.h"
 #include "copter/GpsHome.h"
 #include "copter/Params.h"
 #include "hal/ResetCause.h"
@@ -71,6 +72,12 @@ public:
 
     void setBattery(const copter::BatteryMonitor* b) { battery = b; }
     void setGuard(const copter::EscGuard* g) { guard = g; }
+    // P15: наибольшая температура регуляторов сейчас, °C (<0 — не сообщают); 100 Гц
+    void setEscTemperature(int16_t c)
+    {
+        if (armedFlag) wear.addEscTemperature(c);
+    }
+    const copter::FlightWear& flightWear() const { return wear; }
     void setGps(const GpsSensor* g, const copter::GpsHome* h)
     {
         gps = g;
@@ -124,6 +131,7 @@ public:
 
         if (state != State::Stopping) detectEvents(rc);
         decideStartStop(armed, out.spinning);
+        if (armed) wear.addGyro(sens.gyro, ctl.getStatus().rates);
 
         // место под такт — за счёт старой предзаписи, без «очередь переполнена»
         if (state == State::Idle) ring.trimOlderThan(nowUs, PREROLL_MS * 1000UL, IDLE_HEADROOM_BYTES);
@@ -259,6 +267,7 @@ private:
     RcReceiver& rx;
     const copter::BatteryMonitor* battery = nullptr;
     const copter::EscGuard* guard = nullptr;
+    copter::FlightWear wear;   // P15: вибрации и нагрев за полёт
     const GpsSensor* gps = nullptr;
     const copter::GpsHome* home = nullptr;
     const ImuSensor* imu = nullptr;
@@ -373,6 +382,16 @@ private:
         }
     }
 
+    void wearEvent()
+    {
+        if (!wear.hasVibration()) return;
+        if (wear.hasEscTemperature())
+            event("ТО: вибрации %.1f °/с, регуляторы до %d °C", static_cast<double>(wear.vibrationDps()),
+                  static_cast<int>(wear.escTemperatureC()));
+        else
+            event("ТО: вибрации %.1f °/с", static_cast<double>(wear.vibrationDps()));
+    }
+
     void detectEvents(const copter::CopterRc& rc)
     {
         const copter::CopterStatus& s = ctl.getStatus();
@@ -383,6 +402,9 @@ private:
         if (first || armed != seen.armed)
         {
             if (!first || armed) event(armed ? "ARM" : "DISARM");
+            if (armed) wear.reset();
+            // P15: вибрации и нагрев регуляторов за полёт — Studio ведёт по ним ТО
+            if (!first && !armed) wearEvent();
             // P14: сопротивление батареи по просадке за полёт — Studio ведёт по нему износ
             if (!first && !armed && battery && battery->resistanceOhms() > 0.0f)
             {

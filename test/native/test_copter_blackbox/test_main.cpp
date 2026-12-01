@@ -458,6 +458,10 @@ void test_simulated_flight_is_in_the_log()
     TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "ACRO TRAINER: выкл"));
     TEST_ASSERT_FALSE(hasText(recs, REC_EVENT, "GPS Rescue"));   // без GPS возврата не было
     TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "DISARM"));
+    // P15: вибрации за полёт для ТО (регуляторы без телеметрии — без температуры)
+    TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "ТО: вибрации "));
+    TEST_ASSERT_FALSE(hasText(recs, REC_EVENT, "регуляторы до"));
+    TEST_ASSERT_TRUE(f.box.flightWear().vibrationDps() > 0.0f && f.box.flightWear().vibrationDps() < 200.0f);
     TEST_ASSERT_FALSE(hasText(recs, REC_EVENT, "очередь переполнена"));
     TEST_ASSERT_FALSE(hasText(recs, REC_EVENT, "авария"));
     TEST_ASSERT_FALSE(hasText(recs, REC_EVENT, "ARM отклонён"));

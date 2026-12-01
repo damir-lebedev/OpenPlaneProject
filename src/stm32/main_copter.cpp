@@ -1412,6 +1412,7 @@ struct EscCurrents
     bool all = false;
     float maxA = 0.0f;
     float sumA = 0.0f;
+    int16_t tempC = -1;   // наибольшая температура регуляторов (TLM или EDT), °C
 };
 
 // 092: байты провода TLM -> ответ мотора, бит телеметрии следующему (100 Гц:
@@ -1437,6 +1438,7 @@ static EscCurrents escCurrents()
         c.maxA = escSensor.maxAmps();
         c.sumA = escSensor.totalAmps();
     }
+    c.tempC = escSensor.maxTemperatureC();
     const copter::IMotorTelemetry& tel = motors.dshotOutput();
     const uint8_t n = tel.telemetryMotors();
     bool replying = false, extended = true;
@@ -1451,6 +1453,7 @@ static EscCurrents escCurrents()
             extended = false;
             continue;
         }
+        if (x->has(copter::EscExtTelemetry::TEMPERATURE) && x->temperatureC > c.tempC) c.tempC = x->temperatureC;
         if (!x->has(copter::EscExtTelemetry::CURRENT) || escSensor.allFresh()) continue;
         ++withCurrent;
         c.sumA += x->amps;
@@ -1500,6 +1503,9 @@ static void readBattery()
 {
     const EscCurrents esc = escCurrents();
     battery.setEscReading(escSensor.averageVolts(), escSensor.totalAmps());
+#if defined(COPTER_BLACKBOX)
+    copterBlackBox.setEscTemperature(esc.tempC);
+#endif
     if (Config::PIN_VBAT_ADC < 0 && !battery.voltageFromEsc()) return;
     auto pinMv = [](int16_t pin) {
         return pin < 0 ? 0.0f : static_cast<float>(analogRead(static_cast<uint32_t>(pin))) * 3300.0f / 4095.0f;
