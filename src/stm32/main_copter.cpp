@@ -55,6 +55,7 @@
 #include "hal/stm32/Stm32Board.h"
 #include "hal/stm32/Stm32FlashStorage.h"
 #include "hal/stm32/Stm32MotorOutput.h"
+#include "hal/stm32/Stm32LedStrip.h"
 #include "hal/stm32/Stm32SpiBus.h"
 #include "hal/stm32/Stm32TelemetryPort.h"
 #include "hal/stm32/Stm32EscSensorPort.h"
@@ -439,8 +440,80 @@ static void configureGyroCalibration();
 
 static bool accZeroDone = false;   // acc_calibration с флагом 1 (обновляет applySettings)
 
+// 155 · LED-лента (copter/LedStrip.h, hal/stm32/Stm32LedStrip.h): 50 Гц из цикла полёта.
+static Stm32LedStrip ledStrip;
+static copter::led::Renderer ledRenderer;
+static copter::led::Settings ledSettings;
+static uint32_t lastLedMs = 0;
+
+static void readLedSettings()
+{
+    using namespace copter;
+    auto v = [](ParamId id) { return static_cast<int>(copterParams.value(id)); };
+    led::Settings& s = ledSettings;
+    s.profile = static_cast<led::Profile>(v(PARAM_LEDSTRIP_PROFILE));
+    s.raceColor = static_cast<uint8_t>(v(PARAM_LEDSTRIP_RACE_COLOR));
+    s.beaconColor = static_cast<uint8_t>(v(PARAM_LEDSTRIP_BEACON_COLOR));
+    s.beaconPeriodMs = static_cast<uint16_t>(v(PARAM_LEDSTRIP_BEACON_PERIOD_MS));
+    s.beaconPercent = static_cast<uint8_t>(v(PARAM_LEDSTRIP_BEACON_PERCENT));
+    s.beaconArmedOnly = v(PARAM_LEDSTRIP_BEACON_ARMED_ONLY) != 0;
+    s.visualBeeper = v(PARAM_LEDSTRIP_VISUAL_BEEPER) != 0;
+    s.visualBeeperColor = static_cast<uint8_t>(v(PARAM_LEDSTRIP_VISUAL_BEEPER_COLOR));
+    s.order = static_cast<led::ColorOrder>(v(PARAM_LEDSTRIP_GRB_RGB));
+    s.brightness = static_cast<uint8_t>(v(PARAM_LEDSTRIP_BRIGHTNESS));
+    s.rainbowDelta = static_cast<uint16_t>(v(PARAM_LEDSTRIP_RAINBOW_DELTA));
+    s.rainbowFreq = static_cast<uint16_t>(v(PARAM_LEDSTRIP_RAINBOW_FREQ));
+}
+
+static copter::led::LedMode ledModeOf(const copter::CopterStatus& st)
+{
+    using copter::led::LedMode;
+    if (st.headfree) return LedMode::HEADFREE;
+    switch (st.mode)
+    {
+        case copter::CopterMode::ANGLE: return LedMode::ANGLE;
+        case copter::CopterMode::HORIZON: return LedMode::HORIZON;
+        case copter::CopterMode::ALT_HOLD:
+        case copter::CopterMode::POS_HOLD: return LedMode::BARO;
+        default: return LedMode::ORIENTATION;
+    }
+}
+
+static void updateLedStrip(const copter::CopterRc& rc)
+{
+    if (!ledStrip.isReady() || millis() - lastLedMs < 20) return;
+    lastLedMs = millis();
+    const copter::CopterStatus& st = copterController.getStatus();
+    copter::led::Inputs in;
+    in.armed = copterController.isArmed();
+    in.armBlocked = st.armBlockers != 0;
+    in.failsafe = st.failsafeStage > 0 || (rcSeen && !rcLinkOk);
+    if (battery.state() != copter::BatteryState::NOT_PRESENT)
+        in.batteryPercent = static_cast<int8_t>(battery.percentLeft() + 0.5f);
+    in.batteryWarning = battery.alertState() == copter::BatteryState::WARNING;
+    in.batteryCritical = battery.alertState() == copter::BatteryState::CRITICAL;
+    const int16_t r = rssi.percent();
+    in.rssiPercent = static_cast<int8_t>(r < 0 ? -1 : r > 100 ? 100 : r);
+    in.gpsPresent = gps.isAvailable();
+    in.gpsSats = gpsHome.fix().satellites;
+    in.gpsFix = gpsHome.fix().valid;
+    in.throttle = rc.throttle;
+    in.mode = ledModeOf(st);
+    in.roll = rc.roll;
+    in.pitch = rc.pitch;
+    in.yaw = rc.yaw;
+    in.beeper = buzzerOn;
+    in.ledLow = rcLinkOk && rxInput.isActive(copter::BOX_LEDLOW);
+    in.vtxMhz = vtx.state().online ? vtx.state().frequencyMhz : 0;
+    in.vtxPit = vtx.state().pit;
+    static copter::led::Rgb colors[copter::led::MAX_LEDS];
+    const uint8_t n = ledRenderer.render(copterParams.ledStrip(), ledSettings, in, millis(), colors);
+    ledStrip.show(colors, n, ledSettings.order);
+}
+
 static void applySettings()
 {
+    readLedSettings();
     {
         int16_t zero[3];
         accZeroDone = false;
@@ -1552,6 +1625,7 @@ static void flightTask(void*)
             updateBeeper(pilotArmSwitch);
         }
         updatePinio(false);
+        updateLedStrip(rc);
         const copter::VtxRequest vtxWanted = vtxRequest();
         vtx.request(vtxWanted);
         vtx.update(millis());
@@ -1781,6 +1855,13 @@ static void setupCopter(KeyValueStore& store)
                       copter::escProtocolName(escAtBoot), bidir ? " с dshot_bidir" : "", tune.loopHz,
                       static_cast<unsigned long>(copter::dshot::maxLoopHz(escAtBoot, bidir)));
         configOk = false;
+    }
+    if (Config::BOARD_LED_STRIP >= 0)
+    {
+        if (ledStrip.begin(Config::BOARD_LED_STRIP, motors.timersInUse()))
+            Serial.printf("LED-лента: TIM%u CH%u.\n", ledStrip.timer(), ledStrip.channel());
+        else
+            Serial.printf("LED-лента: на площадке нет свободного таймера с DMA (таймеры моторов заняты).\n");
     }
     copterConsole.setMotorTelemetry(&motors.dshotOutput());
     copterConsole.setEscSensor(&escSensor);

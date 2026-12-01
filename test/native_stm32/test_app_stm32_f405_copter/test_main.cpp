@@ -163,6 +163,38 @@ void test_mount_calibration_then_arm_spins_m1_to_m4()
     for (int16_t pin : MOTORS) TEST_ASSERT_EQUAL(125, pulse(pin));
 }
 
+// 155: LED-лента на площадке LED_STRIP (PB1): свой таймер (TIM1 CH3 — моторы
+// на TIM8), кадр WS2812 по DMA — 24 слота на светодиод и два нуля.
+void test_led_strip_on_its_own_timer()
+{
+    TEST_ASSERT_TRUE(ledStrip.isReady());
+    TEST_ASSERT_EQUAL_UINT8(1, ledStrip.timer());
+    TEST_ASSERT_EQUAL_UINT8(3, ledStrip.channel());
+    TEST_ASSERT_FALSE(motors.timersInUse() & (1u << ledStrip.timer()));
+    char err[96];
+    TEST_ASSERT_TRUE(copterParams.ledStrip().parseLedCommand("0 0,0::A:0", err, sizeof(err)));
+    TEST_ASSERT_TRUE(copterParams.ledStrip().parseLedCommand("1 1,0::C:2", err, sizeof(err)));
+    RcChannels rc;
+    run(rc, 0.1);
+    const fake::DshotDmaRecord* r = fake::dshotDma(1);
+    TEST_ASSERT_NOT_NULL(r);
+    TEST_ASSERT_TRUE(r->starts > 0);
+    TEST_ASSERT_EQUAL(2 * 24 + 2, static_cast<int>(r->sent.size()));
+    const copter::led::Ticks t = ledStrip.bitTicks();
+    for (int i = 0; i < 8; ++i) TEST_ASSERT_EQUAL_UINT32(t.one, r->sent[i]);     // нет ARM: G = 255
+    for (int i = 8; i < 24; ++i) TEST_ASSERT_EQUAL_UINT32(t.zero, r->sent[i]);   // R = B = 0
+    for (int i = 24; i < 32; ++i) TEST_ASSERT_EQUAL_UINT32(t.zero, r->sent[i]);  // второй красный: G = 0
+    for (int i = 32; i < 40; ++i) TEST_ASSERT_EQUAL_UINT32(t.one, r->sent[i]);   // R = 255
+    TEST_ASSERT_EQUAL_UINT32(0, r->sent.back());
+    TEST_ASSERT_EQUAL(2 * 24 + 2, static_cast<int>(ledStrip.bufferWords()));   // буфер — под 2 светодиода
+    // строки стёрли — оба гаснут (кадр той же длины, все биты — нули)
+    copterParams.ledStrip().reset();
+    run(rc, 0.1);
+    r = fake::dshotDma(1);
+    TEST_ASSERT_EQUAL(2 * 24 + 2, static_cast<int>(r->sent.size()));
+    for (int i = 0; i < 48; ++i) TEST_ASSERT_EQUAL_UINT32(t.zero, r->sent[i]);
+}
+
 int main()
 {
     wireUpBoard();
@@ -171,5 +203,6 @@ int main()
     RUN_TEST(test_receiver_on_uart2_and_battery);
     RUN_TEST(test_board_align_and_acc_zero_replace_mount_calibration);
     RUN_TEST(test_mount_calibration_then_arm_spins_m1_to_m4);
+    RUN_TEST(test_led_strip_on_its_own_timer);
     return UNITY_END();
 }

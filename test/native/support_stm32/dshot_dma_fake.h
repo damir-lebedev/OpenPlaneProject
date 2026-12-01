@@ -100,6 +100,12 @@ public:
         return true;
     }
 
+    void setBuffer(const uint32_t* buf, uint16_t words)
+    {
+        buffer = buf;
+        count = words;
+    }
+
     bool busy() const
     {
         const fake::DshotDmaRecord* r = fake::dshotDma(timer);

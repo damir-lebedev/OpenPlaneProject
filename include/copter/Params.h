@@ -12,6 +12,7 @@
 #include "copter/MotorTracks.h"
 #include "copter/CopterController.h"
 #include "copter/EscGuard.h"
+#include "copter/LedStrip.h"
 #include "copter/Melody.h"
 #include "copter/Osd.h"
 #include "copter/Presets.h"
@@ -96,6 +97,7 @@ namespace copter
         BEEPER,
         AUTOPILOT,
         PORTS,
+        LED,
     };
 
     inline const char* paramGroupName(ParamGroup g)
@@ -119,6 +121,7 @@ namespace copter
             case ParamGroup::BEEPER: return "beeper";
             case ParamGroup::AUTOPILOT: return "autopilot";
             case ParamGroup::PORTS: return "ports";
+            case ParamGroup::LED: return "led";
         }
         return "other";
     }
@@ -643,6 +646,19 @@ namespace copter
         PARAM_SERIAL_ESC_UART,
         PARAM_SERIAL_VTX_UART,
         PARAM_SERIAL_TLM_UART,
+        // 155: LED-лента (copter/LedStrip.h)
+        PARAM_LEDSTRIP_PROFILE,
+        PARAM_LEDSTRIP_RACE_COLOR,
+        PARAM_LEDSTRIP_BEACON_COLOR,
+        PARAM_LEDSTRIP_BEACON_PERIOD_MS,
+        PARAM_LEDSTRIP_BEACON_PERCENT,
+        PARAM_LEDSTRIP_BEACON_ARMED_ONLY,
+        PARAM_LEDSTRIP_VISUAL_BEEPER,
+        PARAM_LEDSTRIP_VISUAL_BEEPER_COLOR,
+        PARAM_LEDSTRIP_GRB_RGB,
+        PARAM_LEDSTRIP_BRIGHTNESS,
+        PARAM_LEDSTRIP_RAINBOW_DELTA,
+        PARAM_LEDSTRIP_RAINBOW_FREQ,
         PARAM_COUNT
     };
 
@@ -667,6 +683,8 @@ namespace copter
         // порядок — как Config::RxProtocol (static_assert в main_copter.cpp)
         static const char* const RX_PROVIDERS[] = { "IBUS", "SBUS", "CRSF", "GHST", "FPORT", "SPEK1024", "SPEK2048", "SRXL2" };
         static const char* const OFF_ON[] = { "OFF", "ON" };
+        static const char* const LED_PROFILES[] = { "RACE", "BEACON", "STATUS" };   // как led::Profile
+        static const char* const LED_ORDERS[] = { "GRB", "RGB", "GRBW" };          // как led::ColorOrder
         static const char* const TLM_PROTOCOLS[] = { "SMARTPORT", "IBUS" };   // как TlmProtocol
         // порядок — как EscProtocol (имена — как motor_pwm_protocol в BF)
         static const char* const ESC_PROTOCOLS[] = { "PWM", "ONESHOT125", "ONESHOT42", "MULTISHOT",
@@ -1577,6 +1595,30 @@ namespace copter
               "UART провода SmartAudio/Tramp видеопередатчика (ножка TX), 0 — нет" },
             { "serial_tlm_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
               "UART телеметрии в пульт по SmartPort или iBUS (tlm_protocol): один провод на ножку TX, 0 — нет" },
+            { "ledstrip_profile", kEnum, kMaster, ParamGroup::LED, 0, 2, 2, kTable, "", LED_PROFILES, 3,
+              "лента: RACE — один цвет, BEACON — маяк, STATUS — каждый светодиод по строке led" },
+            { "ledstrip_race_color", kInt, kMaster, ParamGroup::LED, 0, 15, 3, kTable, "", nullptr, 0,
+              "лента RACE: цвет из палитры (3 — оранжевый)" },
+            { "ledstrip_beacon_color", kInt, kMaster, ParamGroup::LED, 0, 15, 1, kTable, "", nullptr, 0,
+              "лента BEACON: цвет из палитры (1 — белый)" },
+            { "ledstrip_beacon_period_ms", kInt, kMaster, ParamGroup::LED, 50, 10000, 500, kTable, "мс", nullptr, 0,
+              "лента BEACON: период вспышек" },
+            { "ledstrip_beacon_percent", kInt, kMaster, ParamGroup::LED, 0, 100, 50, kTable, "%", nullptr, 0,
+              "лента BEACON: доля периода, когда горит" },
+            { "ledstrip_beacon_armed_only", kEnum, kMaster, ParamGroup::LED, 0, 1, 0, kTable, "", OFF_ON, 2,
+              "лента BEACON: мигать только с ARM" },
+            { "ledstrip_visual_beeper", kEnum, kMaster, ParamGroup::LED, 0, 1, 0, kTable, "", OFF_ON, 2,
+              "лента вспыхивает вместе с пищалкой" },
+            { "ledstrip_visual_beeper_color", kInt, kMaster, ParamGroup::LED, 0, 15, 1, kTable, "", nullptr, 0,
+              "цвет вспышки с пищалкой (палитра)" },
+            { "ledstrip_grb_rgb", kEnum, kMaster, ParamGroup::LED, 0, 2, 0, kTable, "", LED_ORDERS, 3,
+              "порядок цветов в ленте: GRB (WS2812B), RGB, GRBW (SK6812 RGBW, до 24 светодиодов)" },
+            { "ledstrip_brightness", kInt, kMaster, ParamGroup::LED, 5, 100, 100, kTable, "%", nullptr, 0,
+              "яркость ленты" },
+            { "ledstrip_rainbow_delta", kInt, kMaster, ParamGroup::LED, 0, 359, 0, kTable, "°", nullptr, 0,
+              "радуга (Y): сдвиг оттенка от светодиода к светодиоду" },
+            { "ledstrip_rainbow_freq", kInt, kMaster, ParamGroup::LED, 1, 2000, 120, kTable, "°/с", nullptr, 0,
+              "радуга (Y): как быстро бежит оттенок" },
         };
         static_assert(sizeof(table) / sizeof(table[0]) == PARAM_COUNT, "таблица настроек и ParamId разошлись");
         return table;
@@ -1657,6 +1699,7 @@ namespace copter
         static constexpr const char* STORE_KEY = "params";
         static constexpr const char* RC_KEY = "rc";
         static constexpr const char* ADJ_KEY = "adj";       // подстройки в полёте (adjrange, AdjRanges.h)
+        static constexpr const char* LED_KEY = "led";       // лента: led, color, mode_color (LedStrip.h)
         static constexpr const char* FENCE_KEY = "fence";   // поле и запретные зоны геозабора (GeoZones.h)
 
         using BuildOverrides = void (*)(BuildSpec&);
@@ -1966,6 +2009,8 @@ namespace copter
         const GeoZoneTable& zones() const { return geoZones; }
         AdjRangeTable& adjRanges() { return adjTable; }
         const AdjRangeTable& adjRanges() const { return adjTable; }
+        led::LedStripConfig& ledStrip() { return ledTable; }
+        const led::LedStripConfig& ledStrip() const { return ledTable; }
 
         // Поля ящика: debug_mode и blackbox_disable_*.
         LogFields logFields() const
@@ -2152,6 +2197,7 @@ namespace copter
             rcConfig.reset();
             geoZones.reset();
             adjTable.clear();
+            ledTable.reset();
             refreshDefaults();
         }
 
@@ -2640,6 +2686,26 @@ namespace copter
                 const size_t adjLength = adjTable.serialize(adjBlob, sizeof(adjBlob));
                 ok = adjLength && kv.put(STORE_SPACE, ADJ_KEY, adjBlob, adjLength) && ok;
             }
+            if (ledTable.isDefault()) kv.remove(STORE_SPACE, LED_KEY);
+            else
+            {
+                // как основной блок: длина и CRC, не поменялось — флеш не трогаем
+                BlobCounter ledCount;
+                ledTable.writeTo(ledCount);
+                size_t oldLength = 0;
+                const uint8_t* old = kv.get(STORE_SPACE, LED_KEY, &oldLength);
+                if (!(old && oldLength == ledCount.n &&
+                      KeyValueStore::crc32Update(0xFFFFFFFFu, old, oldLength) == ledCount.crc))
+                {
+                    uint8_t* at = kv.reserve(STORE_SPACE, LED_KEY, ledCount.n);
+                    if (at)
+                    {
+                        BlobWriter w{ at };
+                        ledTable.writeTo(w);
+                    }
+                    else ok = false;
+                }
+            }
             if (geoZones.isDefault()) kv.remove(STORE_SPACE, FENCE_KEY);
             else
             {
@@ -2720,6 +2786,9 @@ namespace copter
             size_t adjLength = 0;
             const uint8_t* adjData = kv.get(STORE_SPACE, ADJ_KEY, &adjLength);
             adjTable.deserialize(adjData, adjLength);       // нет — пусто
+            size_t ledLength = 0;
+            const uint8_t* ledData = kv.get(STORE_SPACE, LED_KEY, &ledLength);
+            ledTable.deserialize(ledData, ledLength);       // нет — по умолчанию
 
             clearValues();
             size_t length = 0;
@@ -3054,6 +3123,7 @@ namespace copter
         RcConfig rcConfig;
         GeoZoneTable geoZones;
         AdjRangeTable adjTable;
+        led::LedStripConfig ledTable;
         float tableDefaults[PARAM_COUNT] = {};
         float defaults[PARAM_COUNT] = {};
         float scaledDefaults[SCALED_COUNT][PROFILES] = {};

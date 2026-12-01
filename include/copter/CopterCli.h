@@ -347,6 +347,9 @@ namespace copter
             else if (is(cmd, "rxfail")) cmdRxfail(args);
             else if (is(cmd, "vtx")) cmdVtx(args);
             else if (is(cmd, "adjrange")) cmdAdjrange(args);
+            else if (is(cmd, "led")) cmdLed(args, 0);
+            else if (is(cmd, "color")) cmdLed(args, 1);
+            else if (is(cmd, "mode_color")) cmdLed(args, 2);
             else if (is(cmd, "beeper")) cmdBeeper(args, false);
             else if (is(cmd, "beacon")) cmdBeeper(args, true);
             else if (is(cmd, "melody")) cmdMelody(args);
@@ -420,6 +423,7 @@ namespace copter
             print("geozone [зона FIELD|NOFLY|clear · зона точка широта долгота] — поле и запретные зоны геозабора\r\n");
             print("map [AETR1234] · rxrange [0-3 мин макс] — порядок каналов · концы стиков\r\n");
             print("adjrange [№ 0 канал от до функция канал_подстройки центр масштаб] — подстройки в полёте крутилками (функции: adjrange help)\r\n");
+            print("led [№ x,y:NESWUD:функция+надстройки:цвет] · color [№ h,s,v] · mode_color [режим функция цвет] — LED-лента, как в BF (функции C F A L S G R, надстройки T Y O B V I W)\r\n");
             print("rxfail [канал a|h|s [значение]] — канал без связи: a — авто, h — держать, s — задать (AUX)\r\n");
             print("motor [№|255 значение] — мотор без пропеллеров: 1000 стоп … 2000 (у нас до 30 %%), 5 с; 255 — все\r\n");
             print("dshotprog №|255 команда… — регулятору DShot: 1 пискнуть, 7/8 направление обычное/обратное, 12 сохранить\r\n");
@@ -727,6 +731,99 @@ namespace copter
             print("%s\r\n", row);
         }
 
+        // ---- LED-лента (BF: led / color / mode_color) ----
+
+        // what: 0 — led, 1 — color, 2 — mode_color. Без аргументов — вся таблица.
+        void cmdLed(const char* args, uint8_t what)
+        {
+            led::LedStripConfig& t = params.ledStrip();
+            char row[48];
+            if (*args == '\0')
+            {
+                if (what == 0)
+                    for (uint8_t i = 0; i < led::MAX_LEDS; ++i) printLedRow(t, i, row, sizeof(row));
+                else if (what == 1)
+                    for (uint8_t i = 0; i < led::PALETTE; ++i) printColorRow(t, i, row, sizeof(row));
+                else
+                    dumpModeColors(t, false);
+                return;
+            }
+            char error[96] = {};
+            const bool ok = what == 0   ? t.parseLedCommand(args, error, sizeof(error))
+                            : what == 1 ? t.parseColorCommand(args, error, sizeof(error))
+                                        : t.parseModeCommand(args, error, sizeof(error));
+            if (!ok)
+            {
+                printError("%s", error);
+                return;
+            }
+            dirty = true;
+            const long first = strtol(args, nullptr, 10);
+            if (what == 0) printLedRow(t, static_cast<uint8_t>(first), row, sizeof(row));
+            else if (what == 1) printColorRow(t, static_cast<uint8_t>(first), row, sizeof(row));
+            else print("mode_color %s\r\n", args);
+        }
+
+        void printLedRow(const led::LedStripConfig& t, uint8_t i, char* row, size_t size)
+        {
+            t.formatLedRow(i, row, size);
+            print("%s\r\n", row);
+        }
+        void printColorRow(const led::LedStripConfig& t, uint8_t i, char* row, size_t size)
+        {
+            t.formatColorRow(i, row, size);
+            print("%s\r\n", row);
+        }
+
+        // Строки mode_color (onlyChanged — только отличные от умолчания).
+        void dumpModeColors(const led::LedStripConfig& t, bool onlyChanged)
+        {
+            for (uint8_t m = 0; m <= led::AUX_MODE; ++m)
+            {
+                for (uint8_t f = 0; f < 8; ++f)
+                {
+                    uint8_t v = 0, d = 0;
+                    if (!t.modeValue(m, f, v, d) || (onlyChanged && v == d)) continue;
+                    print("mode_color %u %u %u\r\n", m, f, v);
+                }
+            }
+        }
+
+        // diff/dump: # led, # color, # mode_color — как в BF.
+        void dumpLeds(bool onlyChanged)
+        {
+            const led::LedStripConfig& t = params.ledStrip();
+            char row[48];
+            bool header = false;
+            for (uint8_t i = 0; i < led::MAX_LEDS; ++i)
+            {
+                if (onlyChanged && t.ledIsDefault(i)) continue;
+                if (!header) print("\r\n# led\r\n");
+                header = true;
+                printLedRow(t, i, row, sizeof(row));
+            }
+            header = false;
+            for (uint8_t i = 0; i < led::PALETTE; ++i)
+            {
+                if (onlyChanged && t.colorIsDefault(i)) continue;
+                if (!header) print("\r\n# color\r\n");
+                header = true;
+                printColorRow(t, i, row, sizeof(row));
+            }
+            bool changed = !onlyChanged;
+            for (uint8_t m = 0; m <= led::AUX_MODE && !changed; ++m)
+            {
+                for (uint8_t f = 0; f < 8; ++f)
+                {
+                    uint8_t v = 0, d = 0;
+                    if (t.modeValue(m, f, v, d) && v != d) changed = true;
+                }
+            }
+            if (!changed) return;
+            print("\r\n# mode_color\r\n");
+            dumpModeColors(t, onlyChanged);
+        }
+
         // ---- пищалка и маяк (BF: beeper / beacon) ----
 
         void cmdBeeper(const char* args, bool beacon)
@@ -819,6 +916,7 @@ namespace copter
                 AdjRangeTable::format(i, adj.range(i), adjRow, sizeof(adjRow));
                 print("%s\r\n", adjRow);
             }
+            dumpLeds(onlyChanged);
             dumpBeeper(PARAM_BEEPER_OFF_FLAGS, "beeper", BEEPER_ALL_MASK, onlyChanged);
             dumpBeeper(PARAM_DSHOT_BEACON_OFF_FLAGS, "beacon", DSHOT_BEACON_ALLOWED, onlyChanged);
             dumpGeozones(onlyChanged);
@@ -1280,7 +1378,7 @@ namespace copter
         {
             static const char* const LIST[] = { "board_name", "manufacturer_id", "mcu_id", "signature", "resource", "timer",
                                                 "dma", "feature", "mixer", "mmix", "smix",
-                                                "led", "color", "mode_color", "vtxtable", "servo", "dshot_prog" };
+                                                "vtxtable", "servo", "dshot_prog" };
             for (const char* name : LIST)
             {
                 if (is(cmd, name)) return true;

@@ -40,6 +40,11 @@
 //   profile N · rateprofile N — "@profile {...}" (сразу, на ходу);
 //   aux … · map … · rxrange … · vtx … · rxfail … — как в CLI; ответ — "@rc {...}";
 //   adjrange …        — подстройка в полёте, как в CLI; ответ — "@adj {...}";
+//   led … · color … · mode_color … — LED-лента, как в CLI; ответ — "@led {...}"
+//                       (в потоке params — после @adj): "leds" — 32 числа
+//                       (led::packLed: x, y, направления, функция,
+//                       надстройки, цвет — короче строк BF), "colors" — 16 [h,s,v],
+//                       "modes" — 6×6 номеров палитры, "special" — 8, "aux";
 //   geozone …         — поле и запретные зоны, как в CLI; ответ — "@fence {...}"
 //                       на зону (в потоке params — по строке на каждую из 8);
 //   calibrate vbat В · calibrate ibat А — по мультиметру: vbat_scale /
@@ -199,6 +204,7 @@ public:
                              strcmp(cmd, "aux") == 0 || strcmp(cmd, "map") == 0 || strcmp(cmd, "rxrange") == 0 ||
                              strcmp(cmd, "vtx") == 0 || strcmp(cmd, "rxfail") == 0 || strcmp(cmd, "calibrate") == 0 ||
                              strcmp(cmd, "save") == 0 || strcmp(cmd, "geozone") == 0 || strcmp(cmd, "adjrange") == 0 ||
+                             strcmp(cmd, "led") == 0 || strcmp(cmd, "color") == 0 || strcmp(cmd, "mode_color") == 0 ||
                              strcmp(cmd, "revert") == 0;
         if (!changes) return false;
         if (ctl.isArmed() || cli.active())
@@ -213,6 +219,7 @@ public:
         else if (strcmp(cmd, "revert") == 0) doRevert();
         else if (strcmp(cmd, "geozone") == 0) doGeozone(args);
         else if (strcmp(cmd, "adjrange") == 0) doAdjrange(args);
+        else if (strcmp(cmd, "led") == 0 || strcmp(cmd, "color") == 0 || strcmp(cmd, "mode_color") == 0) doLed(cmd, args);
         else doRcTable(cmd, args);
         return true;
     }
@@ -396,6 +403,52 @@ public:
         char line[LINE_CAPACITY];
         const size_t length = formatAdj(line, sizeof(line));
         if (length) io.write(reinterpret_cast<const uint8_t*>(line), length);
+    }
+
+    void doLed(const char* cmd, char* args)
+    {
+        using namespace copter;
+        led::LedStripConfig& t = params.ledStrip();
+        char error[96] = {};
+        const bool ok = strcmp(cmd, "led") == 0     ? t.parseLedCommand(args, error, sizeof(error))
+                        : strcmp(cmd, "color") == 0 ? t.parseColorCommand(args, error, sizeof(error))
+                                                    : t.parseModeCommand(args, error, sizeof(error));
+        if (!ok)
+        {
+            sendError(cmd, error);
+            return;
+        }
+        dirty = true;
+        char line[LINE_CAPACITY];
+        const size_t length = formatLed(line, sizeof(line));
+        if (length) io.write(reinterpret_cast<const uint8_t*>(line), length);
+    }
+
+    size_t formatLed(char* buffer, size_t capacity) const
+    {
+        using namespace copter;
+        const led::LedStripConfig& t = params.ledStrip();
+        JsonWriter w(buffer, capacity);
+        w.add("@led {\"leds\":[");
+        for (uint8_t i = 0; i < led::MAX_LEDS; ++i)
+            w.add("%s%lu", i ? "," : "", static_cast<unsigned long>(led::packLed(t.led(i))));
+        w.add("],\"colors\":[");
+        for (uint8_t i = 0; i < led::PALETTE; ++i)
+        {
+            const led::Hsv& c = t.color(i);
+            w.add("%s[%u,%u,%u]", i ? "," : "", c.h, c.s, c.v);
+        }
+        w.add("],\"modes\":[");
+        for (uint8_t m = 0; m < led::FLIGHT_MODES; ++m)
+        {
+            w.add("%s[", m ? "," : "");
+            for (uint8_t d = 0; d < led::DIRECTIONS; ++d) w.add("%s%u", d ? "," : "", t.modeColor(m, d));
+            w.add("]");
+        }
+        w.add("],\"special\":[");
+        for (uint8_t i = 0; i < led::SPECIAL_COLORS; ++i) w.add("%s%u", i ? "," : "", t.specialColor(i));
+        w.add("],\"aux\":%u,\"max\":%u}\n", t.aux(), led::MAX_LEDS);
+        return w.overflow ? 0 : w.length;
     }
 
     // "@adj {"rows":[[№, канал, от, до, функция, канал подстройки, центр, масштаб],…]}" — только занятые.
@@ -688,7 +741,7 @@ private:
     }
 
     // строки ответа на params: заголовок, настройки, @rc, @modes
-    static constexpr int DUMP_LAST = copter::PARAM_COUNT + 3 + copter::GeoZoneTable::MAX_ZONES;
+    static constexpr int DUMP_LAST = copter::PARAM_COUNT + 4 + copter::GeoZoneTable::MAX_ZONES;
 
     size_t formatDumpLine(int step, char* buffer, size_t capacity) const
     {
@@ -740,8 +793,9 @@ private:
         if (step <= PARAM_COUNT) return formatParam(static_cast<ParamId>(step - 1), buffer, capacity);
         if (step == PARAM_COUNT + 1) return formatRc(buffer, capacity);
         if (step == PARAM_COUNT + 2) return formatAdj(buffer, capacity);
+        if (step == PARAM_COUNT + 3) return formatLed(buffer, capacity);
         // зоны — до @modes: по @modes приложение считает загрузку законченной
-        if (step < DUMP_LAST) return formatFence(static_cast<uint8_t>(step - PARAM_COUNT - 3), buffer, capacity);
+        if (step < DUMP_LAST) return formatFence(static_cast<uint8_t>(step - PARAM_COUNT - 4), buffer, capacity);
         return formatModes(buffer, capacity);
     }
 

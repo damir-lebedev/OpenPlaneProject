@@ -42,6 +42,7 @@ public:
         protocol = esc;
         motorCount = count > MAX_MOTORS ? MAX_MOTORS : count;
         attachedCount = 0;
+        timerMask = 0;
         if (copter::isDshot(esc))
         {
             attachedCount = dshot.begin(pins, motorCount, esc, af, afCount);
@@ -61,6 +62,7 @@ public:
             Slot* slot = acquireTimer(instance, hz);
             if (slot == nullptr) continue;
             o.timer = &slot->timer;
+            timerMask |= static_cast<uint16_t>(1u << timerNumberOf(instance));
             o.ticksPerUs = slot->ticksPerUs;
             o.channel = STM_PIN_CHANNEL(pinmap_function(name, PinMap_TIM));
             o.timer->setMode(o.channel, TIMER_OUTPUT_COMPARE_PWM1, name);
@@ -104,6 +106,17 @@ public:
     bool isAttached(uint8_t i) const
     {
         return copter::isDshot(protocol) ? dshot.isAttached(i) : i < motorCount && outputs[i].attached;
+    }
+    // Таймеры моторов: биты 1 << номер TIMx (LED-ленте нужен свой).
+    uint16_t timersInUse() const
+    {
+        if (!copter::isDshot(protocol)) return timerMask;
+        uint16_t m = 0;
+        for (uint8_t i = 0; i < motorCount; ++i)
+        {
+            if (dshot.isAttached(i)) m |= static_cast<uint16_t>(1u << dshot.timerOf(i));
+        }
+        return m;
     }
     Stm32Dshot& dshotOutput() { return dshot; }
     const Stm32Dshot& dshotOutput() const { return dshot; }
@@ -180,5 +193,15 @@ private:
     float minCommandUs = 1000.0f;
     uint8_t motorCount = 0;
     uint8_t attachedCount = 0;
+    uint16_t timerMask = 0;   // таймеры аналоговых протоколов
     copter::EscProtocol protocol = copter::EscProtocol::PWM;
+
+    static uint8_t timerNumberOf(TIM_TypeDef* t)
+    {
+#if defined(ARDUINO_ARCH_STM32)
+        return dshotTimerNumber(t);
+#else
+        return static_cast<uint8_t>(t->number);
+#endif
+    }
 };

@@ -690,6 +690,31 @@ void test_app_protocol_params_set_save()
     log = takeSerial();
     TEST_ASSERT_TRUE_MESSAGE(contains(log, "@adj {\"rows\":[[0,1,1700,2100,18,2,0,0]]}"), log.c_str());
     TEST_ASSERT_TRUE_MESSAGE(contains(log, "\"adjrange\""), log.c_str());   // ошибка на функцию 99
+    // 155: лента — ответ "@led" и в худшем случае (32 светодиода со всем) влезает в очередь USB
+    {
+        char err[96];
+        for (int i = 0; i < 31; ++i)
+        {
+            char row[48];
+            snprintf(row, sizeof(row), "%d 15,15:NESWUD:RTYOBVIW:15", i);
+            TEST_ASSERT_TRUE(copterParams.ledStrip().parseLedCommand(row, err, sizeof(err)));
+        }
+        for (int i = 0; i < 16; ++i)
+        {
+            char row[24];
+            snprintf(row, sizeof(row), "%d 359,255,255", i);
+            TEST_ASSERT_TRUE(copterParams.ledStrip().parseColorCommand(row, err, sizeof(err)));
+        }
+    }
+    host("led 31 15,15:NESWUD:RTYOBVIW:15");
+    run(rc, 0.1);
+    log = takeSerial();
+    const auto ledLine = linesWith(log, "@led ");
+    TEST_ASSERT_EQUAL(1, static_cast<int>(ledLine.size()));
+    TEST_ASSERT_TRUE_MESSAGE(isJson(ledLine[0]), ledLine[0].c_str());
+    TEST_ASSERT_TRUE_MESSAGE(ledLine[0].size() < 1000, ledLine[0].c_str());
+    TEST_ASSERT_TRUE(contains(ledLine[0], "\"max\":32"));
+    copterParams.ledStrip().reset();
     host("revert");
     run(rc, 0.05);
     TEST_ASSERT_TRUE(contains(takeSerial(), "@revert {\"ok\":true}"));

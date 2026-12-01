@@ -6464,6 +6464,218 @@ void test_cli_adjrange_diff_and_flash()
     cli.execute("exit");
 }
 
+// ---- 155: LED-лента WS2812 ----
+
+void test_led_parse_format_like_bf()
+{
+    using namespace copter::led;
+    LedConfig c;
+    char err[96] = {};
+    TEST_ASSERT_TRUE(parseLed("7,0:N:FB:2", c, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_UINT8(7, c.x);
+    TEST_ASSERT_EQUAL_UINT8(DIR_N, c.directions);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Function::FLIGHT_MODE), static_cast<uint8_t>(c.function));
+    TEST_ASSERT_EQUAL_UINT8(OV_BLINK, c.overlays);
+    char out[40];
+    formatLed(c, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("7,0:N:FB:2", out);
+    // функция не первой буквой, надстройки в любом порядке — как в BF
+    TEST_ASSERT_TRUE(parseLed("15,15:ESWD:WIA:13", c, err, sizeof(err)));
+    formatLed(c, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("15,15:ESWD:AIW:13", out);
+    TEST_ASSERT_TRUE(parseLed("0,0::C:0", c, err, sizeof(err)));
+    TEST_ASSERT_FALSE(c.used());
+    TEST_ASSERT_FALSE(parseLed("16,0::C:0", c, err, sizeof(err)));
+    TEST_ASSERT_FALSE(parseLed("1,1:Q:C:0", c, err, sizeof(err)));
+    TEST_ASSERT_FALSE(parseLed("1,1::CF:0", c, err, sizeof(err)));   // две функции
+    TEST_ASSERT_FALSE(parseLed("1,1::C:16", c, err, sizeof(err)));
+    // число для Studio ("@led") — то же, что packLed в core/ledStrip.ts
+    TEST_ASSERT_TRUE(parseLed("15,15:NESWUD:RTYOBVIW:15", c, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_UINT32(15u | (15u << 4) | (63u << 8) | (6u << 14) | (127u << 17) | (15u << 24), packLed(c));
+}
+
+void test_led_hsv_like_bf()
+{
+    using namespace copter::led;
+    TEST_ASSERT_TRUE(toRgb(defaultColor(RED)) == (Rgb{ 255, 0, 0 }));
+    TEST_ASSERT_TRUE(toRgb(defaultColor(GREEN)) == (Rgb{ 0, 255, 0 }));
+    TEST_ASSERT_TRUE(toRgb(defaultColor(BLUE)) == (Rgb{ 0, 0, 255 }));
+    TEST_ASSERT_TRUE(toRgb(defaultColor(WHITE)) == (Rgb{ 255, 255, 255 }));   // s = 255 — белый, как в BF
+    TEST_ASSERT_TRUE(toRgb(defaultColor(BLACK)) == (Rgb{ 0, 0, 0 }));
+    const Rgb y = toRgb(defaultColor(YELLOW));
+    TEST_ASSERT_EQUAL_UINT8(255, y.r);
+    TEST_ASSERT_EQUAL_UINT8(255, y.g);
+    TEST_ASSERT_EQUAL_UINT8(0, y.b);
+}
+
+void test_led_render_status()
+{
+    using namespace copter::led;
+    LedStripConfig cfg;
+    char err[96];
+    TEST_ASSERT_TRUE(cfg.parseLedCommand("0 0,0:N:F:0", err, sizeof(err)));
+    TEST_ASSERT_TRUE(cfg.parseLedCommand("1 1,0::A:0", err, sizeof(err)));
+    TEST_ASSERT_TRUE(cfg.parseLedCommand("2 2,0::L:0", err, sizeof(err)));
+    TEST_ASSERT_TRUE(cfg.parseLedCommand("4 4,0::C:10", err, sizeof(err)));   // 3 — пустой, тёмный
+    TEST_ASSERT_EQUAL_UINT8(5, cfg.count());
+    Settings s;
+    Inputs in;
+    in.mode = LedMode::ANGLE;
+    in.batteryPercent = 100;
+    Renderer r;
+    Rgb out[MAX_LEDS];
+    TEST_ASSERT_EQUAL_UINT8(5, r.render(cfg, s, in, 0, out));
+    TEST_ASSERT_TRUE(out[0] == toRgb(defaultColor(CYAN)));    // ANGLE, нос — голубой
+    TEST_ASSERT_TRUE(out[1] == toRgb(defaultColor(GREEN)));   // нет ARM — зелёный
+    TEST_ASSERT_TRUE(out[2] == toRgb(defaultColor(GREEN)));   // батарея полная — зелёный
+    TEST_ASSERT_TRUE(out[3] == Rgb());
+    TEST_ASSERT_TRUE(out[4] == toRgb(defaultColor(BLUE)));
+    in.armed = true;
+    in.batteryPercent = 0;
+    in.mode = LedMode::ORIENTATION;
+    r.render(cfg, s, in, 0, out);
+    TEST_ASSERT_TRUE(out[0] == toRgb(defaultColor(WHITE)));   // ACRO, нос — белый
+    TEST_ASSERT_TRUE(out[1] == toRgb(defaultColor(BLUE)));    // ARM — синий
+    TEST_ASSERT_TRUE(out[2] == toRgb(defaultColor(RED)));     // батарея пустая — красный
+    // mode_color меняет цвет режима, color — палитру
+    TEST_ASSERT_TRUE(cfg.parseModeCommand("0 0 2", err, sizeof(err)));
+    TEST_ASSERT_TRUE(cfg.parseColorCommand("10 0,0,128", err, sizeof(err)));
+    r.render(cfg, s, in, 0, out);
+    TEST_ASSERT_TRUE(out[0] == toRgb(defaultColor(RED)));
+    TEST_ASSERT_TRUE(out[4] == (Rgb{ 128, 0, 0 }));
+    // яркость 50 % и LEDLOW
+    s.brightness = 50;
+    r.render(cfg, s, in, 0, out);
+    TEST_ASSERT_EQUAL_UINT8(64, out[1].r);   // ARM — цвет 10, его перекрасили в 0,0,128
+    in.ledLow = true;
+    r.render(cfg, s, in, 0, out);
+    TEST_ASSERT_TRUE(out[1] == Rgb());
+}
+
+void test_led_overlays_and_profiles()
+{
+    using namespace copter::led;
+    LedStripConfig cfg;
+    char err[96];
+    TEST_ASSERT_TRUE(cfg.parseLedCommand("0 0,0::CB:2", err, sizeof(err)));    // мигает красным
+    TEST_ASSERT_TRUE(cfg.parseLedCommand("1 0,0:E:CI:6", err, sizeof(err)));   // поворотник вправо
+    TEST_ASSERT_TRUE(cfg.parseLedCommand("2 0,0::CW:6", err, sizeof(err)));    // тревоги
+    Settings s;
+    Inputs in;
+    Renderer r;
+    Rgb out[MAX_LEDS];
+    r.render(cfg, s, in, 0, out);
+    TEST_ASSERT_TRUE(out[0] == toRgb(defaultColor(RED)));
+    TEST_ASSERT_TRUE(out[1] == toRgb(defaultColor(GREEN)));
+    TEST_ASSERT_TRUE(out[2] == toRgb(defaultColor(GREEN)));
+    r.render(cfg, s, in, 300, out);   // вторая половина мигания — фон (чёрный)
+    TEST_ASSERT_TRUE(out[0] == Rgb());
+    in.roll = 0.8f;
+    in.failsafe = true;
+    r.render(cfg, s, in, 0, out);
+    TEST_ASSERT_TRUE(out[1] == toRgb(defaultColor(ORANGE)));
+    TEST_ASSERT_TRUE(out[2] == toRgb(defaultColor(LIGHT_BLUE)));
+    in.failsafe = false;
+    in.armBlocked = true;
+    r.render(cfg, s, in, 0, out);
+    TEST_ASSERT_TRUE(out[2] == toRgb(defaultColor(YELLOW)));
+    // профили RACE и BEACON — вся лента одним цветом
+    s.profile = Profile::RACE;
+    r.render(cfg, s, in, 0, out);
+    for (int i = 0; i < 3; ++i) TEST_ASSERT_TRUE(out[i] == toRgb(defaultColor(ORANGE)));
+    s.profile = Profile::BEACON;
+    r.render(cfg, s, in, 100, out);
+    TEST_ASSERT_TRUE(out[0] == toRgb(defaultColor(WHITE)));
+    r.render(cfg, s, in, 300, out);   // 50 % от 500 мс
+    TEST_ASSERT_TRUE(out[0] == Rgb());
+    s.beaconArmedOnly = true;
+    r.render(cfg, s, in, 100, out);
+    TEST_ASSERT_TRUE(out[0] == Rgb());
+    // вспышка с пищалкой — поверх всего
+    s.visualBeeper = true;
+    in.beeper = true;
+    r.render(cfg, s, in, 300, out);
+    TEST_ASSERT_TRUE(out[2] == toRgb(defaultColor(WHITE)));
+}
+
+void test_led_ws2812_encode()
+{
+    using namespace copter::led;
+    const Ticks t = ticksFor(84000000u);   // TIM2..5 у F405
+    TEST_ASSERT_EQUAL_UINT16(105, t.period);
+    TEST_ASSERT_TRUE(t.zero * 1000u / 84u > 300 && t.zero * 1000u / 84u < 450);    // ~0.4 мкс
+    TEST_ASSERT_TRUE(t.one * 1000u / 84u > 700 && t.one * 1000u / 84u < 900);      // ~0.8 мкс
+    const Rgb leds[2] = { Rgb{ 0xFF, 0x00, 0x01 }, Rgb{ 0, 0x80, 0 } };
+    uint32_t buf[100] = {};
+    TEST_ASSERT_EQUAL(50, static_cast<int>(encode(leds, 2, ColorOrder::GRB, t, buf, 100)));
+    // GRB: сначала зелёный (0x00), потом красный (0xFF), синий (0x01), старший бит вперёд
+    for (int i = 0; i < 8; ++i) TEST_ASSERT_EQUAL_UINT32(t.zero, buf[i]);
+    for (int i = 8; i < 16; ++i) TEST_ASSERT_EQUAL_UINT32(t.one, buf[i]);
+    TEST_ASSERT_EQUAL_UINT32(t.zero, buf[16]);
+    TEST_ASSERT_EQUAL_UINT32(t.one, buf[23]);
+    TEST_ASSERT_EQUAL_UINT32(t.one, buf[24]);   // второй: G = 0x80
+    TEST_ASSERT_EQUAL_UINT32(0, buf[48]);
+    TEST_ASSERT_EQUAL_UINT32(0, buf[49]);
+    encode(leds, 1, ColorOrder::RGB, t, buf, 100);
+    TEST_ASSERT_EQUAL_UINT32(t.one, buf[0]);    // RGB: красный первым
+    TEST_ASSERT_EQUAL(2 * 32 + 2, static_cast<int>(encode(leds, 2, ColorOrder::GRBW, t, buf, 100)));
+    TEST_ASSERT_EQUAL_UINT8(3, ledsFit(100, ColorOrder::GRBW));
+    TEST_ASSERT_EQUAL(3 * 32 + 2, static_cast<int>(encode(leds, 5, ColorOrder::GRBW, t, buf, 100)));   // не больше буфера
+}
+
+void test_cli_led_diff_and_flash()
+{
+    CopterParams& p = five5Params();
+    Bench b;
+    b.ctl.configure(p.tune());
+    CliCapture port;
+    CopterCli cli(p, b.ctl, port);
+    TEST_ASSERT_TRUE(cli.enter());
+    port.take();
+    cli.execute("led 0 7,0:N:FB:2");
+    TEST_ASSERT_TRUE(has(port.take(), "led 0 7,0:N:FB:2\r\n"));
+    cli.execute("led 1 99,0::C:0");
+    TEST_ASSERT_TRUE(has(port.take(), "###ОШИБКА: x и y"));
+    cli.execute("color 15 200,0,64");
+    TEST_ASSERT_TRUE(has(port.take(), "color 15 200,0,64\r\n"));
+    cli.execute("mode_color 6 1 12");
+    TEST_ASSERT_TRUE(has(port.take(), "mode_color 6 1 12\r\n"));
+    cli.execute("mode_color 6 9 12");
+    TEST_ASSERT_TRUE(has(port.take(), "###ОШИБКА"));
+    cli.execute("set ledstrip_profile = RACE");
+    port.take();
+    cli.execute("diff");
+    const std::string out = port.take();
+    TEST_ASSERT_TRUE_MESSAGE(has(out, "\r\n# led\r\nled 0 7,0:N:FB:2\r\n"), out.c_str());
+    TEST_ASSERT_TRUE(has(out, "\r\n# color\r\ncolor 15 200,0,64\r\n"));
+    TEST_ASSERT_TRUE(has(out, "\r\n# mode_color\r\nmode_color 6 1 12\r\n"));
+    TEST_ASSERT_FALSE(has(out, "led 1 "));
+    TEST_ASSERT_TRUE(has(out, "set ledstrip_profile = RACE"));
+
+    RamFlash flash;
+    KeyValueStore kv(flash);
+    TEST_ASSERT_TRUE(p.save(kv));
+    CopterParams r;
+    r.load(kv);
+    char row[48];
+    r.ledStrip().formatLedRow(0, row, sizeof(row));
+    TEST_ASSERT_EQUAL_STRING("led 0 7,0:N:FB:2", row);
+    TEST_ASSERT_EQUAL_UINT16(200, r.ledStrip().color(15).h);
+    TEST_ASSERT_EQUAL_UINT8(12, r.ledStrip().specialColor(copter::led::SC_ARMED));
+    // diff BF переносится строками led/color/mode_color, а не пропускается
+    cli.execute("batch start");
+    cli.execute("led 3 3,3:S:AT:0");
+    cli.execute("batch end");
+    TEST_ASSERT_FALSE(has(port.take(), "# пропущено: led"));
+    TEST_ASSERT_EQUAL_UINT8(4, p.ledStrip().count());
+    cli.execute("defaults nosave");
+    TEST_ASSERT_TRUE(p.ledStrip().isDefault());
+    TEST_ASSERT_TRUE(p.save(kv));
+    r.load(kv);
+    TEST_ASSERT_TRUE(r.ledStrip().isDefault());
+    cli.execute("exit");
+}
+
 // ---- дом по GPS и телеметрия CRSF ----
 
 namespace
@@ -13132,5 +13344,11 @@ int main()
     RUN_TEST(test_esc4way_errors);
     RUN_TEST(test_esc4way_arm_and_atmel);
     RUN_TEST(test_msp_set_passthrough);
+    RUN_TEST(test_led_parse_format_like_bf);
+    RUN_TEST(test_led_hsv_like_bf);
+    RUN_TEST(test_led_render_status);
+    RUN_TEST(test_led_overlays_and_profiles);
+    RUN_TEST(test_led_ws2812_encode);
+    RUN_TEST(test_cli_led_diff_and_flash);
     return UNITY_END();
 }

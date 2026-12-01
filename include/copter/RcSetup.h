@@ -64,6 +64,7 @@ namespace copter
         BOX_HEADFREE = 6,
         BOX_HEADADJ = 7,
         BOX_POSHOLD = 11,   // BF 2025: POS HOLD (раньше — GPS HOLD)
+        BOX_LEDLOW = 15,    // погасить LED-ленту (155)
         BOX_BEEPER = 13,
         BOX_OSD = 19,
         BOX_TELEMETRY = 20,
@@ -133,6 +134,8 @@ namespace copter
             { BOX_BEEPER_MUTE, "BEEPER MUTE", true },
             { BOX_GPS_BEEP_SATELLITE_COUNT, "GPS BEEP SATELLITE COUNT", true },
             { BOX_STICK_COMMANDS_DISABLE, "STICK COMMANDS DISABLE", true },
+            // LEDLOW (155) — тоже BF, но на второй странице MSP: первая (32) — как была
+            { BOX_LEDLOW, "LEDLOW", true },
             // своё — после всех BF (MSP: вторая страница режимов, первая — как была)
             { BOX_MELODY, "MELODY", true },
         };

@@ -579,6 +579,10 @@ namespace Config
     constexpr int16_t BOARD_GYRO2_MISO = -1;  // @fixed
     constexpr int16_t BOARD_GYRO2_MOSI = -1;  // @fixed
     constexpr int16_t BOARD_GYRO2_CS = -1;    // @fixed
+#if !defined(OPB_LED_STRIP)
+#define OPB_LED_STRIP -1
+#endif
+    constexpr int16_t BOARD_LED_STRIP = OPB_LED_STRIP;   // площадка LED-ленты WS2812 (155) @fixed
 #elif defined(BOARD_MATEK_H743)
     // Matek H743 (WING/SLIM V3, SLIM V4 — распиновка та же): как таргет
     // MATEKH743 у Betaflight и hwdef MatekH743 у ArduPilot. OSD AT7456E — SPI2,
@@ -607,6 +611,7 @@ namespace Config
     constexpr int16_t BOARD_GYRO2_MISO = PE13;  // @fixed
     constexpr int16_t BOARD_GYRO2_MOSI = PE14;  // @fixed
     constexpr int16_t BOARD_GYRO2_CS = PE11;    // @fixed
+    constexpr int16_t BOARD_LED_STRIP = PA8;    // площадка LED (TIM1 CH1), как у BF @fixed
 #else
     constexpr int16_t BOARD_VTX_PIN = -1;  // @fixed
     constexpr int16_t BOARD_PINIO_PINS[4] = { -1, -1, -1, -1 };
@@ -628,6 +633,7 @@ namespace Config
     constexpr int16_t BOARD_GYRO2_MISO = -1;  // @fixed
     constexpr int16_t BOARD_GYRO2_MOSI = -1;  // @fixed
     constexpr int16_t BOARD_GYRO2_CS = -1;    // @fixed
+    constexpr int16_t BOARD_LED_STRIP = -1;   // LED-ленты нет @fixed
 #endif
 
 

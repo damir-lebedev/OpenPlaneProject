@@ -174,6 +174,12 @@ public:
     }
 
     bool busy() const { return stream && (stream->CR & DMA_SxCR_EN); }
+    // Другой буфер и длина следующего кадра (лента: буфер под число светодиодов).
+    void setBuffer(const uint32_t* buf, uint16_t words)
+    {
+        buffer = buf;
+        count = words;
+    }
 
     // Отправить буфер (кадр). false — прошлый кадр ещё идёт.
     bool start()
