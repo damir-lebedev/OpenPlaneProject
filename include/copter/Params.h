@@ -190,16 +190,8 @@ namespace copter
     // Сборки каталога по именам — варианты copter_build.
     inline const char* const* buildIds(uint8_t& count)
     {
-        static const char* ids[24] = {};
-        static uint8_t n = 0;
-        if (n == 0)
-        {
-            uint8_t total = 0;
-            const BuildSpec* c = buildCatalog(total);
-            for (uint8_t i = 0; i < total && i < 24; ++i) ids[n++] = c[i].id;
-        }
-        count = n;
-        return ids;
+        count = BUILD_COUNT;
+        return BUILD_IDS.ids;
     }
 
     // Порядок — как в таблице paramTable(): P, I, D, F по осям подряд.
@@ -746,8 +738,6 @@ namespace copter
         static const char* const MAG_ALIGN[] = { "DEFAULT", "CW0", "CW90", "CW180", "CW270", "CW0FLIP", "CW90FLIP", "CW180FLIP", "CW270FLIP" };
         static const char* const CRASH_RECOVERY[] = { "OFF", "ON", "BEEP", "DISARM" };   // как CrashRecovery
         static const char* const SIMPLIFIED_MODES[] = { "OFF", "RP", "RPY" };   // как SimplifiedMode
-        uint8_t buildCount = 0;
-        const char* const* builds = buildIds(buildCount);
         constexpr ParamType kInt = ParamType::INT, kFloat = ParamType::FLOAT, kEnum = ParamType::ENUM,
                             kText = ParamType::STRING;
         constexpr ParamScope kMaster = ParamScope::MASTER, kPid = ParamScope::PID_PROFILE, kRate = ParamScope::RATE_PROFILE;
@@ -759,7 +749,8 @@ namespace copter
                              kGroupAuto = ParamGroup::AUTOPILOT, kGroupModes = ParamGroup::MODES;
         constexpr ParamDefault kTable = ParamDefault::TABLE, kTune = ParamDefault::TUNE, kBuild = ParamDefault::BUILD,
                                kBattery = ParamDefault::BATTERY;
-        static const ParamInfo table[] = {
+        // constexpr: таблица (~18 КБ) — во флеш; поле, вычисляемое при запуске, вернуло бы её в ОЗУ (P73).
+        static constexpr ParamInfo table[] = {
             { "tune_source", kEnum, kMaster, kGroupPid, 0, 1, 0, kTable, "", TUNE_SOURCES, 2,
               "откуда PID и фильтры: MODEL — из описания коптера, BETAFLIGHT — дефолты BF 4.5" },
             { "profile_name", kText, kPid, kGroupPid, 0, 8, 0, kTable, "", nullptr, 0, "имя PID-профиля" },
@@ -1032,8 +1023,8 @@ namespace copter
               "RSSI из канала наоборот (100 − значение)" },
             { "rssi_src_frame_errors", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", OFF_ON, 2,
               "RSSI по доле битых кадров — для приёмников без RSSI (SBUS, iBUS)" },
-            { "copter_build", kEnum, kMaster, kGroupCopter, 0, static_cast<float>(buildCount - 1), 0, kTable, "", builds,
-              buildCount, "сборка из каталога — основа описания коптера" },
+            { "copter_build", kEnum, kMaster, kGroupCopter, 0, static_cast<float>(BUILD_COUNT - 1), 0, kTable, "", BUILD_IDS.ids,
+              BUILD_COUNT, "сборка из каталога — основа описания коптера" },
             { "copter_mass_g", kInt, kMaster, kGroupCopter, 0, 30000, 0, kBuild, "г", nullptr, 0,
               "взлётная масса с батареей (0 — оценка по размеру)" },
             { "copter_wheelbase_mm", kInt, kMaster, kGroupCopter, 30, 2000, 0, kBuild, "мм", nullptr, 0,

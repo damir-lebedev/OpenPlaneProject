@@ -77,42 +77,58 @@ namespace copter
         bool propsOut = false;   // пропеллеры наружу: все моторы крутятся наоборот
     };
 
-    // Каталог: «заготовки» под типичные сборки.
+    // Каталог: «заготовки» под типичные сборки. constexpr — чтобы каталог и список
+    // имён (copter_build в paramTable) лежали во флеш, а не в ОЗУ (P73).
+    inline constexpr BuildSpec BUILD_CATALOG[] = {
+        { "whoop65", "Вуп 65 мм, 1S", FrameType::QUAD_X, 65,
+          { 1.22f, 0.85f, 3, 0.3f }, { 7, 2, 23000, 0 }, { 1, 300, 3.6f }, 22, FlyStyle::INDOOR },
+        { "whoop75", "Вуп 75 мм, 1S", FrameType::QUAD_X, 75,
+          { 1.57f, 1.0f, 4, 0.45f }, { 8, 2, 19000, 0 }, { 1, 450, 3.6f }, 32, FlyStyle::INDOOR },
+        { "toothpick25", "Тусклик 2.5\", 3S", FrameType::QUAD_X, 115,
+          { 2.5f, 1.7f, 3, 1.2f }, { 11, 3, 8000, 0 }, { 3, 450, 3.7f }, 70, FlyStyle::FREESTYLE },
+        { "micro3", "Микро 3\", 4S", FrameType::QUAD_X, 140,
+          { 3.0f, 3.0f, 3, 1.8f }, { 14, 4, 4500, 0 }, { 4, 650, 3.75f }, 190, FlyStyle::FREESTYLE },
+        { "cinewhoop3", "Синевуп 3\", 4S", FrameType::QUAD_X, 150,
+          { 3.0f, 1.8f, 5, 2.4f }, { 15, 4, 3600, 0 }, { 4, 850, 3.75f }, 330, FlyStyle::CINEMATIC },
+        { "freestyle5", "Фристайл 5\", 6S", FrameType::QUAD_X, 225,
+          { 5.1f, 4.3f, 3, 4.5f }, { 22, 7, 1950, 0 }, { 6, 1300, 3.75f }, 680, FlyStyle::FREESTYLE },
+        { "race5", "Гоночный 5\", 6S", FrameType::QUAD_X_STRETCHED, 215,
+          { 5.1f, 4.8f, 3, 4.2f }, { 23, 6, 2000, 0 }, { 6, 1100, 3.75f }, 560, FlyStyle::RACE },
+        { "longrange7", "Дальний 7\", 6S", FrameType::QUAD_X, 315,
+          { 7.0f, 4.0f, 3, 8.0f }, { 28, 6.5f, 1300, 0 }, { 6, 2200, 3.75f }, 1000, FlyStyle::LONG_RANGE },
+        // 7" на Li-ion: 2810 1300KV, двухлопастные 7040, 6S 4000 мА·ч (21700),
+        // аналоговый VTX на 4 Вт с вентилятором — тяжелее Li-Po-сборки.
+        { "longrange7li", "Дальний 7\" Li-ion, 6S", FrameType::QUAD_X, 315,
+          { 7.0f, 4.0f, 2, 7.0f }, { 28, 10, 1300, 0 }, { 6, 4000, 3.5f, BatteryChemistry::LIION }, 1050,
+          FlyStyle::LONG_RANGE },
+        { "heavy10", "Тяжёлый 10\", 6S", FrameType::QUAD_X, 450,
+          { 10.0f, 5.0f, 2, 15.0f }, { 31, 15, 900, 0 }, { 6, 5000, 3.75f }, 2200, FlyStyle::HEAVY_LIFT },
+        { "cinelifter8", "Синелифтер X8 8\", 6S", FrameType::X8, 380,
+          { 8.0f, 4.5f, 3, 10.0f }, { 28, 12, 1100, 0 }, { 6, 4000, 3.75f }, 3500, FlyStyle::CINEMATIC },
+        { "hex13", "Гекса 13\", 6S", FrameType::HEX_X, 700,
+          { 13.0f, 4.4f, 2, 24.0f }, { 35, 10, 600, 0 }, { 6, 8000, 3.75f }, 4000, FlyStyle::HEAVY_LIFT },
+        { "hex15", "Гекса 15\", 6S", FrameType::HEX_X, 900,
+          { 15.0f, 5.5f, 2, 35.0f }, { 41, 14, 400, 0 }, { 6, 10000, 3.75f }, 6000, FlyStyle::HEAVY_LIFT },
+    };
+    inline constexpr uint8_t BUILD_COUNT = sizeof(BUILD_CATALOG) / sizeof(BUILD_CATALOG[0]);
+
+    // Имена сборок подряд — варианты ENUM copter_build.
+    struct BuildIdList
+    {
+        const char* ids[BUILD_COUNT];
+    };
+    constexpr BuildIdList makeBuildIds()
+    {
+        BuildIdList list{};
+        for (uint8_t i = 0; i < BUILD_COUNT; ++i) list.ids[i] = BUILD_CATALOG[i].id;
+        return list;
+    }
+    inline constexpr BuildIdList BUILD_IDS = makeBuildIds();
+
     inline const BuildSpec* buildCatalog(uint8_t& count)
     {
-        static const BuildSpec catalog[] = {
-            { "whoop65", "Вуп 65 мм, 1S", FrameType::QUAD_X, 65,
-              { 1.22f, 0.85f, 3, 0.3f }, { 7, 2, 23000, 0 }, { 1, 300, 3.6f }, 22, FlyStyle::INDOOR },
-            { "whoop75", "Вуп 75 мм, 1S", FrameType::QUAD_X, 75,
-              { 1.57f, 1.0f, 4, 0.45f }, { 8, 2, 19000, 0 }, { 1, 450, 3.6f }, 32, FlyStyle::INDOOR },
-            { "toothpick25", "Тусклик 2.5\", 3S", FrameType::QUAD_X, 115,
-              { 2.5f, 1.7f, 3, 1.2f }, { 11, 3, 8000, 0 }, { 3, 450, 3.7f }, 70, FlyStyle::FREESTYLE },
-            { "micro3", "Микро 3\", 4S", FrameType::QUAD_X, 140,
-              { 3.0f, 3.0f, 3, 1.8f }, { 14, 4, 4500, 0 }, { 4, 650, 3.75f }, 190, FlyStyle::FREESTYLE },
-            { "cinewhoop3", "Синевуп 3\", 4S", FrameType::QUAD_X, 150,
-              { 3.0f, 1.8f, 5, 2.4f }, { 15, 4, 3600, 0 }, { 4, 850, 3.75f }, 330, FlyStyle::CINEMATIC },
-            { "freestyle5", "Фристайл 5\", 6S", FrameType::QUAD_X, 225,
-              { 5.1f, 4.3f, 3, 4.5f }, { 22, 7, 1950, 0 }, { 6, 1300, 3.75f }, 680, FlyStyle::FREESTYLE },
-            { "race5", "Гоночный 5\", 6S", FrameType::QUAD_X_STRETCHED, 215,
-              { 5.1f, 4.8f, 3, 4.2f }, { 23, 6, 2000, 0 }, { 6, 1100, 3.75f }, 560, FlyStyle::RACE },
-            { "longrange7", "Дальний 7\", 6S", FrameType::QUAD_X, 315,
-              { 7.0f, 4.0f, 3, 8.0f }, { 28, 6.5f, 1300, 0 }, { 6, 2200, 3.75f }, 1000, FlyStyle::LONG_RANGE },
-            // 7" на Li-ion: 2810 1300KV, двухлопастные 7040, 6S 4000 мА·ч (21700),
-            // аналоговый VTX на 4 Вт с вентилятором — тяжелее Li-Po-сборки.
-            { "longrange7li", "Дальний 7\" Li-ion, 6S", FrameType::QUAD_X, 315,
-              { 7.0f, 4.0f, 2, 7.0f }, { 28, 10, 1300, 0 }, { 6, 4000, 3.5f, BatteryChemistry::LIION }, 1050,
-              FlyStyle::LONG_RANGE },
-            { "heavy10", "Тяжёлый 10\", 6S", FrameType::QUAD_X, 450,
-              { 10.0f, 5.0f, 2, 15.0f }, { 31, 15, 900, 0 }, { 6, 5000, 3.75f }, 2200, FlyStyle::HEAVY_LIFT },
-            { "cinelifter8", "Синелифтер X8 8\", 6S", FrameType::X8, 380,
-              { 8.0f, 4.5f, 3, 10.0f }, { 28, 12, 1100, 0 }, { 6, 4000, 3.75f }, 3500, FlyStyle::CINEMATIC },
-            { "hex13", "Гекса 13\", 6S", FrameType::HEX_X, 700,
-              { 13.0f, 4.4f, 2, 24.0f }, { 35, 10, 600, 0 }, { 6, 8000, 3.75f }, 4000, FlyStyle::HEAVY_LIFT },
-            { "hex15", "Гекса 15\", 6S", FrameType::HEX_X, 900,
-              { 15.0f, 5.5f, 2, 35.0f }, { 41, 14, 400, 0 }, { 6, 10000, 3.75f }, 6000, FlyStyle::HEAVY_LIFT },
-        };
-        count = sizeof(catalog) / sizeof(catalog[0]);
-        return catalog;
+        count = BUILD_COUNT;
+        return BUILD_CATALOG;
     }
 
     inline const BuildSpec* findBuild(const char* id)
