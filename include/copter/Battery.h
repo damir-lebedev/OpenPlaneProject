@@ -2,6 +2,8 @@
 #include <math.h>
 #include <stdint.h>
 
+#include "copter/BatteryHealth.h"
+
 // ============================================================
 // Батарея коптера: напряжение, ток, израсходованные мА·ч и состояние —
 // как «Power & Battery» в Betaflight (имена и смысл настроек — BF).
@@ -204,11 +206,13 @@ namespace copter
                 // как BF: банок — сколько полных «максимумов» помещается, плюс одна
                 detected = static_cast<uint8_t>(fminf(8.0f, fmaxf(1.0f, floorf(v / cfg.maxCellVolts) + 1.0f)));
                 ++plugCount;
+                resistance.reset();
             }
             displayVolts += (v - displayVolts) * gain(cfg.displayLpfPeriod, dt);
             sagVoltsF += (v - sagVoltsF) * gain(cfg.sagLpfPeriod, dt);
             fastAmps += (a - fastAmps) * gain(cfg.ibatLpfPeriod, dt);
             drawnMah += a * dt * (1000.0f / 3600.0f);
+            if (hasCurrent() && batteryState != BatteryState::NOT_PRESENT) resistance.update(v, a, dt);
             updateState(dt);
         }
 
@@ -218,6 +222,8 @@ namespace copter
         float averageCellVolts() const { return displayVolts / cfg.cells; }
         float amps() const { return fastAmps; }
         float mahDrawn() const { return drawnMah; }
+        // P14: внутреннее сопротивление батареи по просадке в полёте, Ом (0 — ещё не знаем).
+        float resistanceOhms() const { return resistance.ohms(); }
         bool hasCurrent() const { return cfg.currentSensor || cfg.currentFromEsc; }
         bool voltageFromEsc() const { return cfg.voltageFromEsc; }
         uint8_t cells() const { return cfg.cells; }
@@ -370,6 +376,7 @@ namespace copter
         float lvcTimer = 0.0f;
         float belowSince = 0.0f;
         float displayVolts = 0.0f, sagVoltsF = 0.0f, fastAmps = 0.0f, drawnMah = 0.0f;
+        BatteryResistance resistance;
         BatteryState batteryState = BatteryState::NOT_PRESENT;
         BatteryState voltageState = BatteryState::OK;
         BatteryState consumption = BatteryState::OK;

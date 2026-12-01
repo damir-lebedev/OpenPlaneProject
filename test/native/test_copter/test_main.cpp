@@ -5770,6 +5770,66 @@ void test_battery_voltage_current_and_mah()
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, b.amps());
 }
 
+// P14: сопротивление по просадке — ЭДС уходит (разряд), ток гуляет стиками, шум АЦП
+namespace
+{
+    float flightAmps(float t) { return 20.0f + 12.0f * sinf(6.2832f * 0.7f * t) + (fmodf(t, 4.0f) < 1.0f ? 15.0f : 0.0f); }
+    float adcNoise(int i) { return 0.03f * static_cast<float>((i * 7919) % 101 - 50) / 50.0f; }
+}
+
+void test_battery_resistance_from_sag()
+{
+    BatteryResistance r;
+    const float R = 0.025f;
+    for (int i = 0; i < 6000; ++i)   // 60 с, 100 Гц
+    {
+        const float t = i * 0.01f;
+        const float amps = flightAmps(t);
+        r.update(16.6f - 0.012f * t - R * amps + adcNoise(i), amps, 0.01f);
+    }
+    TEST_ASSERT_TRUE(r.valid());
+    TEST_ASSERT_FLOAT_WITHIN(0.0025f, R, r.ohms());
+    TEST_ASSERT_TRUE(r.excitedSeconds() > 30.0f);
+
+    // висение ровным газом: ток не гуляет — оценки нет, а не «ноль Ом»
+    BatteryResistance hover;
+    for (int i = 0; i < 6000; ++i) hover.update(16.0f - 0.01f * i * 0.01f + adcNoise(i), 15.0f + 0.3f * sinf(i * 0.05f), 0.01f);
+    TEST_ASSERT_FALSE(hover.valid());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, hover.ohms());
+
+    // мусор не ломает: отрицательный ток, ноль вольт, dt = 0
+    hover.update(0.0f, 10.0f, 0.01f);
+    hover.update(16.0f, -1.0f, 0.01f);
+    hover.update(16.0f, 10.0f, 0.0f);
+    TEST_ASSERT_FALSE(hover.valid());
+}
+
+void test_battery_monitor_resistance_resets_on_new_pack()
+{
+    BatteryMonitor b;
+    b.configure(liion6s());   // 10 мВ на ампер
+    const float R = 0.040f;
+    for (int i = 0; i < 3000; ++i)
+    {
+        const float amps = flightAmps(i * 0.01f);
+        b.update(pinMv(24.0f - R * amps), amps * 10.0f, 0.01f);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.004f, R, b.resistanceOhms());
+
+    // сняли батарею, поставили другую — оценка заново
+    feed(b, 0.0f, 0.0f, 1.0f);
+    feed(b, 24.5f, 50.0f, 1.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, b.resistanceOhms());
+
+    // без датчика тока — не считается
+    BatteryConfig c = liion6s();
+    c.currentSensor = false;
+    BatteryMonitor v;
+    v.configure(c);
+    for (int i = 0; i < 3000; ++i) v.update(pinMv(24.0f - R * flightAmps(i * 0.01f)), flightAmps(i * 0.01f) * 10.0f, 0.01f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, v.resistanceOhms());
+}
+
 void test_battery_warning_critical_hysteresis_and_sag()
 {
     BatteryMonitor b;
@@ -13545,6 +13605,8 @@ int main()
     RUN_TEST(test_cli_pastes_betaflight_diff);
     RUN_TEST(test_vbat_sag_compensation_percent);
     RUN_TEST(test_battery_voltage_current_and_mah);
+    RUN_TEST(test_battery_resistance_from_sag);
+    RUN_TEST(test_battery_monitor_resistance_resets_on_new_pack);
     RUN_TEST(test_battery_warning_critical_hysteresis_and_sag);
     RUN_TEST(test_battery_chemistry_params);
     RUN_TEST(test_esc_guard_overload);

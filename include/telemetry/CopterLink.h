@@ -560,6 +560,7 @@ public:
             w.add(",\"bat\":\"%s\",\"cell\":%.2f,\"full\":%s", copter::batteryStateName(battery->state()), battery->cellVolts(),
                   battery->wasFullWhenPluggedIn() ? "true" : "false");
             if (battery->hasCurrent()) w.add(",\"amps\":%.1f,\"mah\":%.0f", battery->amps(), battery->mahDrawn());
+            if (battery->resistanceOhms() > 0.0f) w.add(",\"rbat\":%.1f", battery->resistanceOhms() * 1000.0f);
         }
         if (guard && battery && battery->hasCurrent())
         {

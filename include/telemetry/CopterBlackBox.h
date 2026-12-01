@@ -383,6 +383,13 @@ private:
         if (first || armed != seen.armed)
         {
             if (!first || armed) event(armed ? "ARM" : "DISARM");
+            // P14: сопротивление батареи по просадке за полёт — Studio ведёт по нему износ
+            if (!first && !armed && battery && battery->resistanceOhms() > 0.0f)
+            {
+                const float mohm = battery->resistanceOhms() * 1000.0f;
+                event("батарея: R=%.1f мОм (%.1f на банку), %.0f мА·ч", static_cast<double>(mohm),
+                      static_cast<double>(mohm / (battery->cells() ? battery->cells() : 1)), static_cast<double>(battery->mahDrawn()));
+            }
             seen.armed = armed;
         }
         // пилот включил ARM, а коптер за ARM_REFUSE_MS не заармился — почему (один раз)
