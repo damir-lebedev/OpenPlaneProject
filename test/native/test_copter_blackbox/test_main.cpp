@@ -507,8 +507,19 @@ void test_log_fields_and_debug_mode()
     TEST_ASSERT_EQUAL(46, debugModeBf(DebugMode::RPM_FILTER));
     TEST_ASSERT_EQUAL(static_cast<int>(DebugMode::GYRO_SCALED), static_cast<int>(debugModeFromBf(6)));
     TEST_ASSERT_EQUAL(static_cast<int>(DebugMode::NONE), static_cast<int>(debugModeFromBf(45)));   // такого нет
+    FakeGps gps;   // время UTC от GPS — дата полёта для журнала пилота (P13), раз за запись
+    gps.data.fixType = 3;
+    gps.data.utcUnix = 1796135405u;
+    f.box.setGps(&gps, nullptr);
     f.fly();
     const std::vector<Rec> recs = readFlight(f.storage, 1);
+    TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "GPS время: 2026-12-01 14:30:05 UTC"));
+    {
+        int times = 0;
+        for (const Rec& r : recs)
+            if (r.type == REC_EVENT && r.text().find("GPS время") != std::string::npos) times++;
+        TEST_ASSERT_EQUAL(1, times);
+    }
     const size_t gyro = countType(recs, REC_QGYRO);
     TEST_ASSERT_TRUE(gyro > 1000);
     TEST_ASSERT_EQUAL(0, countType(recs, REC_QCTRL));

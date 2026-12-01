@@ -311,9 +311,36 @@ private:
         if (heading < 0) heading += 360.0f;
         gpsData.heading = heading;
 
+        // valid: бит 0 — дата, бит 1 — время, бит 2 — полностью разрешено (без
+        // неоднозначности секунд); без всех трёх время не берём.
+        const uint8_t valid = payload[11];
+        gpsData.utcUnix = (valid & 0x07) == 0x07
+                              ? unixTime(static_cast<uint16_t>(payload[4] | (payload[5] << 8)), payload[6], payload[7], payload[8],
+                                         payload[9], payload[10])
+                              : 0;
+
         gpsData.timestamp = micros();
         hasValidFrame = true;
     }
+
+public:
+    /** Секунды с 1970-01-01 по дате и времени UTC (григорианский календарь). 0 — дата вне 2000..2105. */
+    static uint32_t unixTime(uint16_t year, uint8_t month, uint8_t day, uint8_t hour, uint8_t minute, uint8_t second)
+    {
+        if (year < 2000 || year > 2105 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60)
+            return 0;
+        // дни от 1970-01-01 (алгоритм «days from civil»: год с марта)
+        const int y = static_cast<int>(year) - (month <= 2 ? 1 : 0);
+        const int era = y / 400;
+        const int yoe = y - era * 400;
+        const int mp = (month + 9) % 12;
+        const int doy = (153 * mp + 2) / 5 + day - 1;
+        const int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        const long days = static_cast<long>(era) * 146097L + doe - 719468L;
+        return static_cast<uint32_t>(days * 86400L + hour * 3600L + minute * 60L + second);
+    }
+
+private:
 
     int32_t readI32(uint16_t offset) const
     {

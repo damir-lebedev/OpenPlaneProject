@@ -711,6 +711,21 @@ void test_gps_parses_nav_pvt_and_times_out()
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, 4.0f, d.verticalAccuracy);
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, 12.345f, d.groundSpeed);
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, 270.0f, d.heading);
+    TEST_ASSERT_EQUAL_UINT32(0, d.utcUnix);   // valid = 0: времени нет
+
+    // Дата и время подтверждены (valid = 0x07) — секунды UTC; без «полностью разрешено» — нет.
+    std::vector<uint8_t> timed = navPvt(3);
+    timed[4] = 2026 & 0xFF; timed[5] = 2026 >> 8; timed[6] = 12; timed[7] = 1;
+    timed[8] = 14; timed[9] = 30; timed[10] = 5; timed[11] = 0x07;
+    feed(uart, ubx(0x01, 0x07, timed));
+    gps.update();
+    TEST_ASSERT_EQUAL_UINT32(1796135405u, gps.getGpsData().utcUnix);   // 2026-12-01 14:30:05 UTC
+    timed[11] = 0x03;
+    feed(uart, ubx(0x01, 0x07, timed));
+    gps.update();
+    TEST_ASSERT_EQUAL_UINT32(0, gps.getGpsData().utcUnix);
+    TEST_ASSERT_EQUAL_UINT32(951782400u, UbloxM10_Gps::unixTime(2000, 2, 29, 0, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, UbloxM10_Gps::unixTime(1999, 12, 31, 0, 0, 0));
 
     gps.printStatus();
     TEST_ASSERT_TRUE(contains(takeSerial(), "GPS: available=YES fix=3 numSV=12 lat=55.755800"));
