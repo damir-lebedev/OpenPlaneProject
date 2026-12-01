@@ -339,6 +339,11 @@ private:
             stop("вручную");
             return;
         }
+        if (manualTimeUp())
+        {
+            stop("проба из Studio");
+            return;
+        }
         if (armed)
         {
             manualRecording = false;

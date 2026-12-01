@@ -238,6 +238,8 @@ FC:  234 ramar: A5 5A, u16 nummer, 4096 byte av sektorn, u32 CRC-32
      återgår till 115200, BB:DONE n=3 crc=<CRC-32 för alla sektorer>
 ```
 
+`\x02bb rec 10\n` är provet från Studios ”Inställning”: en manuell inspelning på 10 sekunder (1–60) som stannar av sig själv; bara oarmerad, svar `BB:REC 10` eller `BB:ERR …`. Medan den spelar in bär Studios liveram `"bb":"rec","bbn":<nummer>`.
+
 ### Tester
 
 `pio test -e native -f native/test_blackbox_scan` – en stickprovskontroll av ringen mot en fullständig på slumpmässiga historiker (300 ringar × 5 provsteg) och kostnaden på ett SD-område. `pio test -e native-stm32 -f native_stm32/test_blackbox_sd` och `test_app_stm32_*` – FAT32, området, kortdrivrutinen, den svarta lådan på kortet, hela STM32-firmwaren. På kortet – `pio test -e stm32h743-devebox -f test_blackbox_sd` (ett riktigt SD-kort).

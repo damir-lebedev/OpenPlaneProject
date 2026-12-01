@@ -361,6 +361,7 @@ void test_heartbeat_reports_mode_and_arming()
     TEST_ASSERT_EQUAL(3, hb->u8(5));                 // ARDUPILOTMEGA
     TEST_ASSERT_EQUAL(0, hb->u8(6) & 128);           // не заармлен
     TEST_ASSERT_EQUAL(3, hb->u8(7));                 // STANDBY
+    TEST_ASSERT_EQUAL(2u, plane.telemetry.getHeartbeatsSent());   // 1 Гц: 0 и 1000 мс — для Наладки Studio
 
     plane.rc.set(Channels::SWC, 1500);               // STABILIZE по умолчанию таблицы
     plane.arm();

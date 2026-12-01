@@ -180,6 +180,8 @@ public:
 
     bool isGcsConnected() const { return gcsSeen && millis() - lastGcsHeartbeatMs < 3000; }
     uint32_t getSentFrames() const { return sentFrames; }
+    // Сколько HEARTBEAT ушло в порт — Наладка Studio видит, что TELEM работает.
+    uint32_t getHeartbeatsSent() const { return heartbeatsSent; }
     uint32_t getDeferredFrames() const { return deferredFrames; }
     const Mavlink::Parser& getParser() const { return parser; }
 
@@ -259,6 +261,7 @@ private:
     bool gcsSeen = false;
     uint32_t lastGcsHeartbeatMs = 0;
     uint32_t sentFrames = 0;
+    uint32_t heartbeatsSent = 0;
     uint32_t deferredFrames = 0;
 
     // Для сообщений о событиях.
@@ -329,7 +332,9 @@ private:
          .u8(baseMode)
          .u8(failsafe ? 5 : (armed ? 4 : 3))           // CRITICAL / ACTIVE / STANDBY
          .u8(3);                                       // версия MAVLink
-        return send(Mavlink::Msg::HEARTBEAT, p);
+        if (!send(Mavlink::Msg::HEARTBEAT, p)) return false;
+        ++heartbeatsSent;
+        return true;
     }
 
     bool sendAttitude(uint32_t now)

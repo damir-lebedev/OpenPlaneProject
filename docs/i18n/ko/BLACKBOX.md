@@ -238,6 +238,8 @@ FC:  234 프레임: A5 5A, u16 번호, 섹터 4096바이트, u32 CRC-32
      115200으로 복귀, BB:DONE n=3 crc=<모든 섹터의 CRC-32>
 ```
 
+`\x02bb rec 10\n`은 Studio「설정」의 시험 기록입니다. 10초(1–60) 수동 기록이며 스스로 멈춥니다. 디스암 상태에서만, 응답은 `BB:REC 10` 또는 `BB:ERR …`. 기록 중에는 Studio 라이브 프레임에 `"bb":"rec","bbn":<번호>`가 들어갑니다.
+
 ### 테스트
 
 `pio test -e native -f native/test_blackbox_scan`: 무작위 이력(링 300개 × 탐색 단계 5회)에서 링의 표본 대조를 전체 대조와 비교하고, SD 영역에서의 비용을 측정합니다. `pio test -e native-stm32 -f native_stm32/test_blackbox_sd`와 `test_app_stm32_*`: FAT32, 영역, 카드 드라이버, 카드 위의 블랙박스, STM32 펌웨어 전체를 확인합니다. 보드에서는 `pio test -e stm32h743-devebox -f test_blackbox_sd`(실제 카드)를 실행합니다.

@@ -482,6 +482,8 @@ void setup()
     appLink.setCamera(&cameraStream);
     analogReadResolution(12);
     appLink.setBattery(&battery);
+    appLink.setRecorder(&blackBox);
+    appLink.setMavlink(&mavlink);
     flightController.setBattery(&battery);   // тревога: пищалка, OLED, MAVLink, ящик, RTH
 #if SENSOR_CAMERA == SENSOR_CAMERA_OV5640
     appLink.setCameraDiag(cameraDiag);

@@ -33,9 +33,25 @@ public:
     // Запись вручную (стенд): начать/остановить. Ручная запись
     // останавливается только вручную, пока самолёт не заармят, —
     // дальше как обычная.
-    void requestManualStart() override { manualStartRequested = true; }
+    void requestManualStart() override
+    {
+        manualLimitMs = 0;
+        manualStartRequested = true;
+    }
     void requestManualStop() override { manualStopRequested = true; }
     bool isManual() const { return manualRecording; }
+
+    const char* liveState() const override
+    {
+        switch (state)
+        {
+            case State::Off:       return "off";
+            case State::Idle:      return "idle";
+            case State::Recording: return "rec";
+            default:               return "stop";
+        }
+    }
+    uint16_t liveFlight() const override { return isRecording() ? recordingFlight : 0; }
 
     // Кадр камеры (JPEG) в журнал записями REC_CAM — из задачи камеры. Только
     // пока идёт запись и в очереди остаётся reserve байт: полётные данные
@@ -138,14 +154,31 @@ public:
     // Команда с ПК (tools/blackbox.py) — строка после байта STX:
     //   bb list            — полёты: BB:FLIGHT ... и BB:END
     //   bb get <n> [бод]   — выгрузить полёт n кадрами (см. sendFlight)
+    //   bb rec <с>         — проба с Наладки Studio: записать <с> секунд
+    //                        (1..60) вручную и остановиться; только без ARM
     // Ответы начинаются с "BB:" — среди строк лога их легко найти.
     void handleHostCommand(const char* line) override
     {
         unsigned flight = 0;
         unsigned long baud = 0;
+        unsigned seconds = 0;
         if (strcmp(line, "bb list") == 0)
         {
             hostList();
+        }
+        else if (sscanf(line, "bb rec %u", &seconds) == 1)
+        {
+            if (state == State::Off) Serial.println("BB:ERR ящик выключен: нет носителя");
+            else if (vehicleArmed()) Serial.println("BB:ERR только без ARM");
+            else if (isRecording()) Serial.println("BB:ERR уже идёт запись");
+            else
+            {
+                if (seconds < 1) seconds = 1;
+                if (seconds > MANUAL_LIMIT_MAX_S) seconds = MANUAL_LIMIT_MAX_S;
+                manualLimitMs = seconds * 1000UL;
+                manualStartRequested = true;
+                Serial.printf("BB:REC %u\n", seconds);
+            }
         }
         else if (sscanf(line, "bb get %u %lu", &flight, &baud) >= 1)
         {
@@ -172,6 +205,7 @@ protected:
     static constexpr size_t HEADER_BUFFER = 8192;
     static constexpr uint32_t BOOT_VERIFY_MS = 300;
     static constexpr uint32_t PRINT_LOCK_WAIT_MS = 300;
+    static constexpr unsigned MANUAL_LIMIT_MAX_S = 60;
     static constexpr uint8_t FRAME_MAGIC_0 = 0xA5;
     static constexpr uint8_t FRAME_MAGIC_1 = 0x5A;
 
@@ -253,6 +287,10 @@ protected:
     bool manualStartRequested = false;
     bool manualStopRequested = false;
     bool manualRecording = false;
+    uint32_t manualLimitMs = 0;   // "bb rec": ручная запись сама остановится через столько, 0 — нет
+
+    // Проба ("bb rec") отписала своё время — наследник останавливает запись.
+    bool manualTimeUp() const { return manualRecording && manualLimitMs && nowMs - recordingStartMs >= manualLimitMs; }
     uint16_t recordingFlight = 0;
     uint32_t recordingStartMs = 0;
     const char* startReason = "";

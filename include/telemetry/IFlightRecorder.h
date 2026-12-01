@@ -24,4 +24,9 @@ public:
 
     // Строка команды с ПК после байта STX, например "bb list".
     virtual void handleHostCommand(const char* line) = 0;
+
+    // Для живого кадра Studio: "off" (носителя нет), "idle", "rec", "stop"
+    // (дописывает) и номер записываемого полёта (0 — не пишет).
+    virtual const char* liveState() const { return isRecording() ? "rec" : "idle"; }
+    virtual uint16_t liveFlight() const { return 0; }
 };

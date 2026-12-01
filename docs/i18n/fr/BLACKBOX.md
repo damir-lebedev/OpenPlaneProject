@@ -238,6 +238,8 @@ FC:  234 trames : A5 5A, u16 numéro, 4096 octets du secteur, u32 CRC-32
      revient à 115200, BB:DONE n=3 crc=<CRC-32 de tous les secteurs>
 ```
 
+`\x02bb rec 10\n` est l'essai depuis « Réglage » de Studio : un enregistrement manuel de 10 secondes (1–60) qui s'arrête tout seul ; uniquement désarmé, réponse `BB:REC 10` ou `BB:ERR …`. Pendant l'enregistrement, la trame en direct de Studio porte `"bb":"rec","bbn":<numéro>`.
+
 ### Tests
 
 `pio test -e native -f native/test_blackbox_scan` — une vérification de l’anneau par échantillonnage comparée à une vérification complète sur des historiques aléatoires (300 anneaux × 5 pas de sondage), et le coût sur une zone de SD. `pio test -e native-stm32 -f native_stm32/test_blackbox_sd` et `test_app_stm32_*` — FAT32, la zone, le pilote de carte, la boîte noire sur la carte, tout le firmware de la STM32. Sur la carte — `pio test -e stm32h743-devebox -f test_blackbox_sd` (une vraie carte).

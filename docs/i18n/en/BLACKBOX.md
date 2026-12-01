@@ -238,6 +238,8 @@ FC:  234 frames: A5 5A, u16 number, 4096 bytes of the sector, u32 CRC-32
      returns to 115200, BB:DONE n=3 crc=<CRC-32 of all the sectors>
 ```
 
+`\x02bb rec 10\n` is the probe from Studio's “Setup”: a manual recording of 10 seconds (1–60) that stops by itself; only while disarmed, reply `BB:REC 10` or `BB:ERR …`. While it records, Studio's live frame carries `"bb":"rec","bbn":<number>`.
+
 ### Tests
 
 `pio test -e native -f native/test_blackbox_scan` — a sampled ring check against a full one on random histories (300 rings × 5 probe steps) and the cost on an SD area. `pio test -e native-stm32 -f native_stm32/test_blackbox_sd` and `test_app_stm32_*` — FAT32, the area, the card driver, the black box on the card, the whole STM32 firmware. On the board — `pio test -e stm32h743-devebox -f test_blackbox_sd` (a real card).

@@ -238,6 +238,8 @@ FC:  234 帧：A5 5A，u16 编号，4096 字节的扇区数据，u32 CRC-32
      回到 115200，BB:DONE n=3 crc=<所有扇区的 CRC-32>
 ```
 
+`\x02bb rec 10\n` 是 Studio「调试」中的试录：手动记录 10 秒（1–60），自动停止；仅在未解锁时可用，回复 `BB:REC 10` 或 `BB:ERR …`。记录期间，Studio 的实时帧带有 `"bb":"rec","bbn":<编号>`。
+
 ### 测试
 
 `pio test -e native -f native/test_blackbox_scan`——在随机的历史记录（300 个环 × 5 个探测步长）上，把环的抽样核对与完整核对做比较，并测算在 SD 区域上的开销。`pio test -e native-stm32 -f native_stm32/test_blackbox_sd` 和 `test_app_stm32_*`——FAT32、区域、卡驱动、卡上的黑匣子、整套 STM32 固件。在开发板上——`pio test -e stm32h743-devebox -f test_blackbox_sd`（真实的卡）。

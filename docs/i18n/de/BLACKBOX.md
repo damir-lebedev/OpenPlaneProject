@@ -238,6 +238,8 @@ FC:  234 Frames: A5 5A, u16 Nummer, 4096 Byte des Sektors, u32 CRC-32
      kehrt auf 115200 zurück, BB:DONE n=3 crc=<CRC-32 aller Sektoren>
 ```
 
+`\x02bb rec 10\n` ist die Probe aus Studios „Einrichtung“: eine manuelle Aufzeichnung von 10 Sekunden (1–60), die von selbst endet; nur unscharf, Antwort `BB:REC 10` oder `BB:ERR …`. Während der Aufzeichnung trägt der Live-Frame von Studio `"bb":"rec","bbn":<Nummer>`.
+
 ### Tests
 
 `pio test -e native -f native/test_blackbox_scan` – ein stichprobenartiger Abgleich des Rings gegen einen vollständigen auf zufälligen Verläufen (300 Ringe × 5 Prüfschritte) sowie die Kosten auf einem SD-Bereich. `pio test -e native-stm32 -f native_stm32/test_blackbox_sd` und `test_app_stm32_*` – FAT32, der Bereich, der Kartentreiber, die Blackbox auf der Karte, die gesamte STM32-Firmware. Auf dem Board – `pio test -e stm32h743-devebox -f test_blackbox_sd` (eine echte Karte).

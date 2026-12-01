@@ -238,6 +238,8 @@ FC:  234 フレーム：A5 5A、u16 の番号、セクターの 4096 バイト�
      115200 に戻り、BB:DONE n=3 crc=<全セクターの CRC-32>
 ```
 
+`\x02bb rec 10\n` は Studio の「セットアップ」からの試験記録です。10 秒間(1〜60)の手動記録で、自動で止まります。ディスアーム中のみ、応答は `BB:REC 10` または `BB:ERR …`。記録中、Studio のライブフレームに `"bb":"rec","bbn":<番号>` が入ります。
+
 ### テスト
 
 `pio test -e native -f native/test_blackbox_scan`：ランダムな履歴（300 個のリング × 5 回の探索ステップ）でリングの抜き取り照合を全照合と比較し、SD 領域での負荷を測定します。`pio test -e native-stm32 -f native_stm32/test_blackbox_sd` と `test_app_stm32_*`：FAT32、領域、カードのドライバー、カード上のブラックボックス、STM32 のファームウェア全体を確認します。ボード上では `pio test -e stm32h743-devebox -f test_blackbox_sd`（本物のカード）を実行します。

@@ -16,8 +16,10 @@
 #include "sensors/SensorInterface.h"
 #include "sensors/airspeed/AirspeedSensor.h"
 #include "telemetry/CameraStream.h"
+#include "telemetry/IFlightRecorder.h"
 #include "telemetry/JsonWriter.h"
 #include "telemetry/LoopStats.h"
+#include "telemetry/MavlinkTelemetry.h"
 
 // ============================================================
 // ЖИВАЯ СВЯЗЬ С ПРИЛОЖЕНИЕМ OpenPlane Studio
@@ -33,6 +35,7 @@
 //   pyro test — «проверить запал»: импульс PYRO_PULSE_MS (только DISARM,
 //             лампа 12 В вместо запала, control/PyroController.h);
 //   pyro reset — снять блокировку после боевого импульса (только DISARM);
+//   bb rec <с> — проба чёрного ящика (BlackBoxCore, идёт через консоль);
 //   beep test — три коротких писка пищалкой (только DISARM, control/Beeper.h);
 //   cam snap — снимок камеры (если она есть): строки "@cam {...}" с кадром
 //             JPEG кусками в base64 (telemetry/CameraStream.h).
@@ -76,6 +79,9 @@ public:
     // Камера (SENSOR_CAMERA): её состояние — в @live, снимки — по "cam snap".
     void setCamera(CameraStream* stream) { camera = stream; }
     void setBattery(const BatteryMonitor* monitor) { battery = monitor; }
+    // Чёрный ящик и MAVLink на TELEM — в кадре для Наладки (S57).
+    void setRecorder(const IFlightRecorder* r) { recorder = r; }
+    void setMavlink(const MavlinkTelemetry* m) { mavlink = m; }
     // "cam diag" — разбор камеры на стенде (main.cpp печатает в консоль).
     void setCameraDiag(void (*diag)()) { cameraDiag = diag; }
 
@@ -213,6 +219,11 @@ public:
         {
             const GpsData& d = gps->getGpsData();
             w.add(",\"fix\":%u,\"sats\":%u", static_cast<unsigned>(d.fixType), static_cast<unsigned>(d.numSatellites));
+            if (d.fixType >= 2)
+            {
+                w.add(",\"pos\":[%.7f,%.7f,%.1f]", d.latitude, d.longitude,
+                      static_cast<double>(d.horizontalAccuracy));
+            }
         }
 
         const AirspeedSensor* pitot = autopilot ? autopilot->getAirspeedSensor() : nullptr;
@@ -268,6 +279,16 @@ public:
                   BatteryMonitor::name(battery->alarm()));
         }
         if (controller.getBeeper().isTesting()) w.add(",\"beep\":true");
+        if (recorder)
+        {
+            w.add(",\"bb\":\"%s\"", recorder->liveState());
+            if (recorder->liveFlight()) w.add(",\"bbn\":%u", static_cast<unsigned>(recorder->liveFlight()));
+        }
+        if (mavlink)
+        {
+            w.add(",\"mav\":[%lu,%lu,%u]", static_cast<unsigned long>(mavlink->getHeartbeatsSent()),
+                  static_cast<unsigned long>(mavlink->getParser().goodCount()), mavlink->isGcsConnected() ? 1u : 0u);
+        }
         w.add(",\"hz\":%u}\n", loopStats ? static_cast<unsigned>(loopStats->hz) : 0u);
         return w.overflow ? 0 : w.length;
     }
@@ -299,6 +320,8 @@ private:
 
     FlightController& controller;
     const BatteryMonitor* battery = nullptr;
+    const IFlightRecorder* recorder = nullptr;
+    const MavlinkTelemetry* mavlink = nullptr;
     Autopilot* autopilot;
     LoopStats* loopStats;
     CameraStream* camera = nullptr;

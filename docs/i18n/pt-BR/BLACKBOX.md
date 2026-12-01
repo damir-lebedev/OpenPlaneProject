@@ -238,6 +238,8 @@ FC:  234 quadros: A5 5A, u16 número, 4096 bytes do setor, u32 CRC-32
      volta para 115200, BB:DONE n=3 crc=<CRC-32 de todos os setores>
 ```
 
+`\x02bb rec 10\n` é o teste da «Configuração» do Studio: uma gravação manual de 10 segundos (1–60) que para sozinha; só desarmado, resposta `BB:REC 10` ou `BB:ERR …`. Enquanto grava, o quadro ao vivo do Studio traz `"bb":"rec","bbn":<número>`.
+
 ### Testes
 
 `pio test -e native -f native/test_blackbox_scan`: uma verificação do anel por amostragem contra uma completa, em históricos aleatórios (300 anéis × 5 passos de sondagem), e o custo em uma área de SD. `pio test -e native-stm32 -f native_stm32/test_blackbox_sd` e `test_app_stm32_*`: FAT32, a área, o driver do cartão, a caixa-preta no cartão, o firmware da STM32 inteiro. Na placa: `pio test -e stm32h743-devebox -f test_blackbox_sd` (um cartão de verdade).

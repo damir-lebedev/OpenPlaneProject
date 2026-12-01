@@ -729,6 +729,35 @@ void test_applink_streams_live_while_the_app_listens()
     const std::string calibrated = takeSerial();
     TEST_ASSERT_TRUE_MESSAGE(contains(calibrated, "\"mount\":true,\"park\":true"), calibrated.c_str());
     TEST_ASSERT_TRUE(contains(calibrated, "\"magcal\":true"));
+    TEST_ASSERT_FALSE(contains(calibrated, "\"pos\""));   // без фикса точки нет
+    TEST_ASSERT_FALSE(contains(calibrated, "\"bb\""));    // ящик и MAVLink не дали — полей нет
+    TEST_ASSERT_FALSE(contains(calibrated, "\"mav\""));
+
+    // Наладка S57: точка GPS с точностью, состояние ящика.
+    struct Recorder : IFlightRecorder
+    {
+        bool isRecording() const override { return true; }
+        void requestManualStart() override {}
+        void requestManualStop() override {}
+        void printStatus(Print&) const override {}
+        void printFlights(Print&) override {}
+        bool eraseAll() override { return false; }
+        void handleHostCommand(const char*) override {}
+        uint16_t liveFlight() const override { return 7; }
+    } recorder;
+    link.setRecorder(&recorder);
+    c.plane.gps.data.fixType = 3;
+    c.plane.gps.data.numSatellites = 11;
+    c.plane.gps.data.latitude = 55.7558123;
+    c.plane.gps.data.longitude = -37.6173456;
+    c.plane.gps.data.horizontalAccuracy = 1.5f;
+    fake::advanceMs(AppLink::FRAME_PERIOD_MS);
+    link.update(millis());
+    const std::string field = takeSerial();
+    TEST_ASSERT_TRUE_MESSAGE(contains(field, "\"fix\":3,\"sats\":11,\"pos\":[55.7558123,-37.6173456,1.5]"), field.c_str());
+    TEST_ASSERT_TRUE(contains(field, "\"bb\":\"rec\",\"bbn\":7"));
+    TEST_ASSERT_TRUE_MESSAGE(field.size() < AppLink::LIVE_LINE_MAX - 128, std::to_string(field.size()).c_str());
+    link.setRecorder(nullptr);
 
     // Без продления — замолкает сама.
     fake::advanceMs(AppLink::LIVE_HOLD_MS);

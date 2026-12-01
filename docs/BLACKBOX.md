@@ -329,6 +329,8 @@ DevEBox H743 + карта 16 ГБ (тест `test_blackbox_sd`, [TESTING.md](TES
      возвращает 115200, BB:DONE n=3 crc=<CRC-32 всех секторов>
 ```
 
+`\x02bb rec 10\n` — проба с «Наладки» Studio: ручная запись на 10 секунд (1–60), останавливается сама; только без ARM, ответ `BB:REC 10` или `BB:ERR …`. Пока идёт запись, живой кадр Studio несёт `"bb":"rec","bbn":<номер>`.
+
 ### Тесты
 
 `pio test -e native -f native/test_blackbox_scan` — выборочная сверка кольца против полной на случайных историях (300 колец × 5 шагов проб) и стоимость на области SD. `pio test -e native-stm32 -f native_stm32/test_blackbox_sd` и `test_app_stm32_*` — FAT32, область, драйвер карты, ящик на карте, прошивка STM32 целиком. На плате — `pio test -e stm32h743-devebox -f test_blackbox_sd` (настоящая карта).

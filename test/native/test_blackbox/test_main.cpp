@@ -670,6 +670,49 @@ void test_manual_recording_on_the_bench_ignores_disarm()
     TEST_ASSERT_TRUE(hasText(recs, REC_INFO, "start=вручную"));
 }
 
+// Проба с Наладки Studio: "bb rec 2" — пишет 2 с без ARM и останавливается сама.
+void test_timed_probe_from_studio_stops_by_itself()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL_STRING("idle", rig.box.liveState());
+    rig.box.handleHostCommand("bb rec 2");
+    TEST_ASSERT_TRUE(contains(takeSerial(), "BB:REC 2"));
+    rig.tick();
+    TEST_ASSERT_EQUAL_STRING("rec", rig.box.liveState());
+    TEST_ASSERT_EQUAL(1u, rig.box.liveFlight());
+
+    rig.box.handleHostCommand("bb rec 5");   // вторая проба поверх — нет
+    TEST_ASSERT_TRUE(contains(takeSerial(), "BB:ERR уже идёт запись"));
+
+    rig.run(1900);
+    TEST_ASSERT_EQUAL(BlackBox::State::Recording, rig.box.getState());
+    rig.run(200);
+    rig.drain();
+    TEST_ASSERT_EQUAL(BlackBox::State::Idle, rig.box.getState());
+    TEST_ASSERT_EQUAL(0u, rig.box.liveFlight());
+
+    BlackBoxStorage st(rig.flash);
+    st.begin();
+    const std::vector<Rec> recs = readFlight(st, 1);
+    TEST_ASSERT_EQUAL_STRING("проба из Studio", recs.back().text().c_str());
+    TEST_ASSERT_TRUE(countType(recs, REC_NAV) >= 3);
+
+    // Ручной старт с консоли — без срока, как раньше.
+    rig.box.requestManualStart();
+    rig.tick();
+    rig.run(5000);
+    TEST_ASSERT_EQUAL(BlackBox::State::Recording, rig.box.getState());
+    rig.box.requestManualStop();
+    rig.tick();
+    rig.drain();
+
+    // В ARM — нельзя.
+    rig.arm();
+    takeSerial();
+    rig.box.handleHostCommand("bb rec 10");
+    TEST_ASSERT_TRUE(contains(takeSerial(), "BB:ERR только без ARM"));
+}
+
 void test_events_mode_sensors_gps_and_features()
 {
     Rig rig;
@@ -1001,6 +1044,7 @@ int main()
     RUN_TEST(test_armed_but_still_on_the_ground_stops_after_landed_timeout);
     RUN_TEST(test_crash_reset_starts_recording_at_boot_and_holds_it);
     RUN_TEST(test_manual_recording_on_the_bench_ignores_disarm);
+    RUN_TEST(test_timed_probe_from_studio_stops_by_itself);
     RUN_TEST(test_events_mode_sensors_gps_and_features);
     RUN_TEST(test_events_ground_calibration_and_takeoff_stages);
     RUN_TEST(test_power_record_scales_battery_and_current_dividers);
