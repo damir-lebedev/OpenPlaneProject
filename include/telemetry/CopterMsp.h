@@ -57,6 +57,14 @@
 // него нельзя. MSP_VTX_CONFIG ему отдаёт то, что нужно сейчас (с учётом
 // тумблеров и PIT), — по нему настраивается сам передатчик.
 //
+// DJI V1 / Vista на родной прошивке (без WTFOS) рисуют OSD сами («custom
+// OSD», не DisplayPort): где какой элемент — из MSP_OSD_CONFIG (номера
+// элементов BF, позиции — наши osd_*_pos), режим — из битов MSP_STATUS. Очки
+// читают биты по постоянным местам (0 ARM, 1 ANGLE, 2 HORIZON, 3 HEADFREE,
+// 4 FAILSAFE, 5 GPS RESCUE, ни одного — ACRO), а не по списку BOXIDS, —
+// поэтому порту очков MSP_STATUS отдаёт их так (djiModeFlags), остальным — по
+// списку. ARM (бит 0) у обоих одинаков: очкам DisplayPort это не мешает.
+//
 // Без Arduino — тесты на ПК (test_copter).
 // ============================================================
 
@@ -76,6 +84,7 @@ namespace copter
             SET_BOARD_ALIGNMENT_CONFIG = 43, ACC_CALIBRATION = 205, MIXER_CONFIG = 42, RX_CONFIG = 44, SET_RX_CONFIG = 45,
             ARMING_CONFIG = 61, SET_ARMING_CONFIG = 62, RX_MAP = 64, SET_RX_MAP = 65, REBOOT = 68,
             RAW_GPS = 106, COMP_GPS = 107, DISPLAYPORT = 182, SET_OSD_CANVAS = 188, OSD_CANVAS = 189,
+            OSD_CONFIG = 84, SET_OSD_CONFIG = 85,
             VTX_CONFIG = 88, SET_VTX_CONFIG = 89,
             GPS_CONFIG = 132, GPS_RESCUE = 135, GPS_RESCUE_PIDS = 136,
             SET_GPS_CONFIG = 223, SET_GPS_RESCUE = 225, SET_GPS_RESCUE_PIDS = 226,
@@ -428,6 +437,7 @@ namespace copter
                     w.text(params.text(PARAM_CRAFT_NAME, 0));
                     return true;
                 }
+                case OSD_CONFIG: osdConfig(w); return true;
                 case OSD_CANVAS:
                     w.u8(canvasCols);
                     w.u8(canvasRows);
@@ -621,6 +631,9 @@ namespace copter
                 case SET_VTX_CONFIG:
                     if (!setVtxConfig(r)) return false;
                     break;
+                case SET_OSD_CONFIG:
+                    if (!setOsdConfig(r)) return false;
+                    break;
                 case SET_FEATURE_CONFIG: r.u32(); return true;   // features у нас нет — ничего не меняется
                 case SELECT_SETTING:
                 {
@@ -708,13 +721,245 @@ namespace copter
             return flags;
         }
 
+        // Биты режимов для очков DJI V1 / Vista (постоянные места, как их ждёт
+        // прошивка очков; сверено с INAV, io/osd_dji_hd.c). Режим один: потеря
+        // связи важнее возврата домой, тот — важнее режима стиков. До ARM
+        // контроллер режим не меняет — тогда он с тумблеров (как в RxInput).
+        uint32_t djiModeFlags() const
+        {
+            const CopterStatus& s = ctl.getStatus();
+            const bool armed = ctl.isArmed();
+            CopterMode mode = s.mode;
+            bool headfree = s.headfree;
+            if (!armed && rx)
+            {
+                if (rx->isActive(BOX_POSHOLD) || rx->isActive(BOX_ALTHOLD) || rx->isActive(BOX_ANGLE)) mode = CopterMode::ANGLE;
+                else if (rx->isActive(BOX_HORIZON)) mode = CopterMode::HORIZON;
+                else mode = CopterMode::ACRO;
+                headfree = mode != CopterMode::ACRO && rx->isActive(BOX_HEADFREE);
+            }
+            uint32_t f = armed ? 1u : 0u;
+            if (s.state == CopterState::FAILSAFE) f |= 1u << 4;
+            else if (s.rescuePhase != RescuePhase::IDLE) f |= 1u << 5;
+            else if (headfree) f |= 1u << 3;
+            else if (mode == CopterMode::HORIZON) f |= 1u << 2;
+            else if (mode != CopterMode::ACRO) f |= 1u << 1;   // ALT/POS HOLD у очков нет — ANGLE
+            return f;
+        }
+
+        // ---- MSP_OSD_CONFIG: раскладка OSD для конфигуратора BF и очков DJI V1 ----
+        static constexpr uint8_t BF_OSD_ITEMS = 80;       // OSD_ITEM_COUNT_API_1_46: столько шлёт BF 4.5+
+        static constexpr uint8_t DJI_OSD_ITEMS = 57;      // очкам DJI — как INAV (их таблица элементов)
+        static constexpr uint8_t BF_OSD_STATS = 31;       // OSD_STAT_COUNT BF
+        static constexpr uint8_t BF_OSD_WARNINGS = 20;    // OSD_WARNING_COUNT BF
+
+        // Номер элемента BF (osd_items_e) → наш OsdElement; -1 — у нас такого нет.
+        static int bfOsdElement(uint8_t bf)
+        {
+            switch (bf)
+            {
+                case 0: return OSD_RSSI_VALUE;
+                case 1: return OSD_MAIN_BATT_VOLTAGE;
+                case 2: return OSD_CROSSHAIRS;
+                case 3: return OSD_AH;
+                case 4: return OSD_AH_SBAR;
+                case 5: return OSD_TIM_1;
+                case 6: return OSD_FLYTIME;
+                case 7: return OSD_FLYMODE;
+                case 8: return OSD_CRAFT_NAME;
+                case 9: return OSD_THROTTLE;
+                case 10: return OSD_VTX_CHANNEL;
+                case 11: return OSD_CURRENT_DRAW;
+                case 12: return OSD_MAH_DRAWN;
+                case 13: return OSD_GPS_SPEED;
+                case 14: return OSD_GPS_SATS;
+                case 15: return OSD_ALTITUDE;
+                case 19: return OSD_POWER;
+                case 21: return OSD_WARNINGS;
+                case 22: return OSD_AVG_CELL_VOLTAGE;
+                case 23: return OSD_GPS_LON;
+                case 24: return OSD_GPS_LAT;
+                case 30: return OSD_HOME_DIR;
+                case 31: return OSD_HOME_DIST;
+                case 33: return OSD_NUMERICAL_VARIO;
+                case 35: return OSD_ESC_TMP;
+                case 36: return OSD_ESC_RPM;
+                case 39: return OSD_ADJUSTMENT_RANGE;
+                case 46: return OSD_LINK_QUALITY;
+                default: return -1;
+            }
+        }
+
+        // Номер строки статистики BF (osd_stats_e) → наш OsdStat.
+        static int bfOsdStat(uint8_t bf)
+        {
+            switch (bf)
+            {
+                case 2: return OSD_STAT_TIM_2;
+                case 3: return OSD_STAT_MAX_SPD;
+                case 4: return OSD_STAT_MAX_DIST;
+                case 5: return OSD_STAT_MIN_BATT;
+                case 6: return OSD_STAT_END_BATT;
+                case 9: return OSD_STAT_MAX_CURR;
+                case 10: return OSD_STAT_USED_MAH;
+                case 11: return OSD_STAT_MAX_ALT;
+                case 17: return OSD_STAT_MIN_LINK_QUALITY;
+                default: return -1;
+            }
+        }
+
+        // Бит предупреждения BF (osdWarningsFlags_e) → наш OsdWarn.
+        static int bfOsdWarn(uint8_t bf)
+        {
+            switch (bf)
+            {
+                case 0: return OSD_WARN_ARMING_DISABLE;
+                case 1: return OSD_WARN_BATT_NOT_FULL;
+                case 2: return OSD_WARN_BATT_WARNING;
+                case 3: return OSD_WARN_BATT_CRITICAL;
+                case 9: return OSD_WARN_FAIL_SAFE;
+                case 10: return OSD_WARN_LAUNCH_CONTROL;
+                case 13: return OSD_WARN_RSSI;
+                case 14: return OSD_WARN_LINK_QUALITY;
+                default: return -1;
+            }
+        }
+
+        bool paramOn(ParamId id) const { return params.value(id) > 0.5f; }
+
+        uint32_t bfOsdWarnings() const
+        {
+            uint32_t m = 0;
+            for (uint8_t i = 0; i < BF_OSD_WARNINGS; ++i)
+            {
+                const int k = bfOsdWarn(i);
+                if (k >= 0 && paramOn(static_cast<ParamId>(PARAM_OSD_WARN_ARMING_DISABLE + k))) m |= 1u << i;
+            }
+            return m;
+        }
+
+        // Позиция элемента для очков DJI: экран 30 × 16 (SD), биты «показан» во
+        // всех трёх профилях (как INAV: 0x3000 | 0x0800).
+        static uint16_t djiOsdPos(uint16_t pos)
+        {
+            if (!(pos & OSD_VISIBLE)) return 0;
+            uint8_t x = static_cast<uint8_t>((pos & 0x1F) | ((pos >> 5) & 0x20));
+            uint8_t y = static_cast<uint8_t>((pos >> 5) & 0x1F);
+            if (x > 29) x = 29;
+            if (y > 15) y = 15;
+            return static_cast<uint16_t>(x | (y << 5) | 0x3800);
+        }
+
+        void osdConfig(msp::Writer& w)
+        {
+            // флаги: 0 OSD есть, 4 MAX7456, 5 устройство на связи, 6 экран по MSP
+            uint8_t device = static_cast<uint8_t>(params.value(PARAM_OSD_DISPLAYPORT_DEVICE));
+            if (device == 1) device = board.osd ? 2 : 3;   // AUTO: чип на плате, иначе очки
+            uint8_t flags = 1;
+            if (device == 2) flags |= (1u << 4) | (board.osd ? (1u << 5) : 0);
+            if (device == 3) flags |= (1u << 6) | (deviceCols ? (1u << 5) : 0);
+            w.u8(flags);
+            w.u8(static_cast<uint8_t>(params.value(PARAM_VCD_VIDEO_SYSTEM)));   // AUTO/PAL/NTSC/HD — как BF
+            w.u8(1);                                                            // единицы: метрические
+            w.u8(static_cast<uint8_t>(params.value(PARAM_OSD_RSSI_ALARM)));
+            w.u16(static_cast<uint16_t>(params.value(PARAM_OSD_CAP_ALARM)));
+            w.u8(0);                                                            // бывший таймер полёта
+            const uint8_t items = passive ? DJI_OSD_ITEMS : BF_OSD_ITEMS;
+            w.u8(items);
+            w.u16(static_cast<uint16_t>(params.value(PARAM_OSD_ALT_ALARM)));
+            for (uint8_t i = 0; i < items; ++i)
+            {
+                const int e = bfOsdElement(i);
+                const uint16_t pos = e < 0 ? 0 : static_cast<uint16_t>(params.value(static_cast<ParamId>(PARAM_OSD_LINK_QUALITY_POS + e)));
+                w.u16(passive ? djiOsdPos(pos) : pos);
+            }
+            w.u8(BF_OSD_STATS);
+            for (uint8_t i = 0; i < BF_OSD_STATS; ++i)
+            {
+                const int k = bfOsdStat(i);
+                w.u8(k >= 0 && paramOn(static_cast<ParamId>(PARAM_OSD_STAT_TIM_2 + k)) ? 1 : 0);
+            }
+            w.u8(2);           // таймеры BF: 1 — с включения, 2 — налёт с ARM; секунды, сигнал на 10 мин
+            w.u16(0x0A00);
+            w.u16(0x0A01);
+            const uint32_t warn = bfOsdWarnings();
+            w.u16(static_cast<uint16_t>(warn & 0xFFFF));
+            w.u8(BF_OSD_WARNINGS);
+            w.u32(warn);
+            w.u8(1);           // профилей OSD — один, выбран первый
+            w.u8(1);
+            w.u8(0);           // наложения стиков нет
+            w.u8(24);          // рамка камеры (умолчания BF)
+            w.u8(11);
+            w.u16(static_cast<uint16_t>(params.value(PARAM_OSD_LINK_QUALITY_ALARM)));
+            if (!passive) w.u16(static_cast<uint16_t>(static_cast<int16_t>(-60)));   // rssi_dbm_alarm (у нас нет)
+        }
+
+        // MSP_SET_OSD_CONFIG (вкладка OSD конфигуратора): адрес 0xFF — общие
+        // настройки, 0xFE — таймер (у нас свои, принимаем молча), иначе —
+        // позиция элемента (экран 1) или строка статистики (экран 0).
+        // Элементов и строк, которых у нас нет, — молча принимаем.
+        bool setOsdConfig(msp::Reader& r)
+        {
+            if (r.remaining() < 1) return false;
+            const uint8_t addr = r.u8();
+            if (addr == 0xFF)
+            {
+                if (r.remaining() < 9) return false;
+                const uint8_t video = r.u8();
+                if (video > 3) return false;
+                set(PARAM_VCD_VIDEO_SYSTEM, video);
+                r.u8();   // единицы — у нас всегда метрические
+                set(PARAM_OSD_RSSI_ALARM, r.u8());
+                set(PARAM_OSD_CAP_ALARM, r.u16());
+                r.u16();
+                set(PARAM_OSD_ALT_ALARM, r.u16());
+                uint32_t warn = bfOsdWarnings();
+                bool warnSent = false;
+                if (r.remaining() >= 2) { warn = r.u16(); warnSent = true; }
+                if (r.remaining() >= 4) { warn = r.u32(); warnSent = true; }
+                if (warnSent)
+                {
+                    for (uint8_t i = 0; i < BF_OSD_WARNINGS; ++i)
+                    {
+                        const int k = bfOsdWarn(i);
+                        if (k >= 0) set(static_cast<ParamId>(PARAM_OSD_WARN_ARMING_DISABLE + k), (warn >> i) & 1u);
+                    }
+                }
+                if (r.remaining() >= 1) r.u8();   // профиль OSD
+                if (r.remaining() >= 1) r.u8();   // наложение стиков
+                if (r.remaining() >= 2) { r.u8(); r.u8(); }   // рамка камеры
+                if (r.remaining() >= 2) set(PARAM_OSD_LINK_QUALITY_ALARM, r.u16());
+                return true;
+            }
+            if (addr == 0xFE)
+            {
+                if (r.remaining() < 3) return false;
+                return r.u8() < 2;
+            }
+            if (r.remaining() < 2) return false;
+            const uint16_t value = r.u16();
+            const uint8_t screen = r.remaining() ? r.u8() : 1;
+            if (screen == 0)
+            {
+                if (addr >= BF_OSD_STATS) return false;
+                const int k = bfOsdStat(addr);
+                if (k >= 0) set(static_cast<ParamId>(PARAM_OSD_STAT_TIM_2 + k), value ? 1 : 0);
+                return true;
+            }
+            if (addr >= BF_OSD_ITEMS) return false;
+            const int e = bfOsdElement(addr);
+            if (e >= 0) set(static_cast<ParamId>(PARAM_OSD_LINK_QUALITY_POS + e), value & OSD_POS_MAX);
+            return true;
+        }
+
         void status(msp::Writer& w, bool ex)
         {
             const CopterTune& t = ctl.getTune();
             w.u16(static_cast<uint32_t>(lroundf(1.0e6f / (t.loopHz > 0 ? t.loopHz : 1000.0f))));
             w.u16(0);
             w.u16(board.sensors);
-            w.u32(modeFlags());
+            w.u32(passive ? djiModeFlags() : modeFlags());
             w.u8(params.pidProfile());
             w.u16(loadPercent > 100 ? 100 : loadPercent);
             if (ex)

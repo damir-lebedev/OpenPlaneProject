@@ -10624,6 +10624,105 @@ void test_msp_port_queue_and_rx_budget()
     TEST_ASSERT_EQUAL_UINT32(8, uart.buffer.size());
 }
 
+// DJI V1 / Vista без WTFOS (P37): раскладка OSD из MSP_OSD_CONFIG и биты режимов на постоянных местах.
+void test_msp_osd_config_for_dji_and_configurator()
+{
+    MspBench m;
+    m.bench.rc.mode = CopterMode::ANGLE;
+    m.bench.run(2.5f);
+    std::vector<uint8_t> p;
+
+    // конфигуратор: раскладка BF 4.5 (80 элементов), позиции — как в настройках
+    p = m.get(84);
+    TEST_ASSERT_EQUAL_UINT8(1, p[0] & 1u);
+    TEST_ASSERT_EQUAL_UINT8(0, p[1]);   // vcd_video_system = AUTO
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(m.params.value(PARAM_OSD_RSSI_ALARM)), p[3]);
+    TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(m.params.value(PARAM_OSD_CAP_ALARM)), le16(p, 4));
+    TEST_ASSERT_EQUAL_UINT8(80, p[7]);
+    TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(m.params.value(PARAM_OSD_FLYMODE_POS)), le16(p, 10 + 2 * 7));
+    TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(m.params.value(PARAM_OSD_LINK_QUALITY_POS)), le16(p, 10 + 2 * 46));
+    TEST_ASSERT_EQUAL_UINT16(0, le16(p, 10 + 2 * 20));   // профиля PID на экране у нас нет
+    size_t at = 10 + 2 * 80;
+    TEST_ASSERT_EQUAL_UINT8(31, p[at]);
+    TEST_ASSERT_EQUAL_UINT8(1, p[at + 1 + 11]);   // макс. высота
+    TEST_ASSERT_EQUAL_UINT8(0, p[at + 1 + 0]);    // дата и время — нет
+    at += 1 + 31;
+    TEST_ASSERT_EQUAL_UINT8(2, p[at]);
+    at += 1 + 4;
+    const uint16_t warnLow = le16(p, at);
+    TEST_ASSERT_EQUAL_UINT8(20, p[at + 2]);
+    TEST_ASSERT_EQUAL_UINT32((1u << 0) | (1u << 3) | (1u << 9) | (1u << 14), le32(p, at + 3) & ((1u << 0) | (1u << 3) | (1u << 9) | (1u << 14)));
+    TEST_ASSERT_EQUAL_UINT16(warnLow, le32(p, at + 3) & 0xFFFF);
+    TEST_ASSERT_EQUAL_UINT32(at + 3 + 4 + 2 + 1 + 2 + 2 + 2, p.size());
+
+    // запись с вкладки OSD: позиция элемента, строка статистики, общие настройки
+    TEST_ASSERT_TRUE(m.ask(85, { 1, 0x67, 0x08 }, p));   // напряжение: x 7, y 3, показан
+    TEST_ASSERT_EQUAL_FLOAT(0x867, m.params.value(PARAM_OSD_VBAT_POS));
+    TEST_ASSERT_TRUE(m.ask(85, { 11, 0, 0, 0 }, p));      // экран 0: макс. высота выключена
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, m.params.value(PARAM_OSD_STAT_MAX_ALT));
+    TEST_ASSERT_TRUE(m.ask(85, { 20, 0x01, 0x08 }, p));   // элемента нет у нас — молча принят
+    TEST_ASSERT_FALSE(m.ask(85, { 90, 0x01, 0x08 }, p));
+    TEST_ASSERT_TRUE(m.ask(85, { 0xFF, 3, 1, 30, 0xDC, 0x05, 0, 0, 200, 0, 0x01, 0, 0x01, 0, 0, 0, 1, 0, 24, 11, 70, 0 }, p));
+    TEST_ASSERT_EQUAL_FLOAT(3.0f, m.params.value(PARAM_VCD_VIDEO_SYSTEM));
+    TEST_ASSERT_EQUAL_FLOAT(30.0f, m.params.value(PARAM_OSD_RSSI_ALARM));
+    TEST_ASSERT_EQUAL_FLOAT(1500.0f, m.params.value(PARAM_OSD_CAP_ALARM));
+    TEST_ASSERT_EQUAL_FLOAT(200.0f, m.params.value(PARAM_OSD_ALT_ALARM));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, m.params.value(PARAM_OSD_WARN_ARMING_DISABLE));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, m.params.value(PARAM_OSD_WARN_BATT_CRITICAL));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, m.params.value(PARAM_OSD_WARN_OVERLOAD));   // своё — не трогается
+    TEST_ASSERT_EQUAL_FLOAT(70.0f, m.params.value(PARAM_OSD_LINK_QUALITY_ALARM));
+    TEST_ASSERT_TRUE(m.msp.hasUnsaved());
+
+    // очки DJI: 57 элементов (как INAV), экран 30 × 16, «показан» во всех профилях
+    m.fromDevice = true;
+    m.params.setValue(PARAM_OSD_FLYMODE_POS, 0, 0x0800 | 13 | (2 << 5));
+    m.params.setValue(PARAM_OSD_ALTITUDE_POS, 0, 0x0800 | 0x400 | 8 | (18 << 5));   // x 40, y 18 — за краем SD
+    m.params.setValue(PARAM_OSD_CRAFT_NAME_POS, 0, 5 | (5 << 5));                   // спрятан
+    p = m.get(84);
+    TEST_ASSERT_EQUAL_UINT8(57, p[7]);
+    TEST_ASSERT_EQUAL_UINT16(0x3800 | 13 | (2 << 5), le16(p, 10 + 2 * 7));
+    TEST_ASSERT_EQUAL_UINT16(0x3800 | 29 | (15 << 5), le16(p, 10 + 2 * 15));
+    TEST_ASSERT_EQUAL_UINT16(0, le16(p, 10 + 2 * 8));
+    TEST_ASSERT_EQUAL_UINT32(10 + 2 * 57 + 1 + 31 + 1 + 4 + 2 + 1 + 4 + 2 + 1 + 2 + 2, p.size());
+
+    // биты режимов для очков: 0 ARM, 1 ANGLE, 2 HORIZON, 3 HEADFREE, ни одного — ACRO.
+    // До ARM — с тумблеров: ANGLE на AUX1, HORIZON на AUX2, HEADFREE на AUX3
+    RcConfig rcCfg;
+    char err[64];
+    TEST_ASSERT_TRUE(rcCfg.parseAux("0 1 0 1700 2100 0 0", err, sizeof(err)));
+    TEST_ASSERT_TRUE(rcCfg.parseAux("1 2 1 1700 2100 0 0", err, sizeof(err)));
+    TEST_ASSERT_TRUE(rcCfg.parseAux("2 6 2 1700 2100 0 0", err, sizeof(err)));
+    RxInput rxIn;
+    rxIn.configure(rcCfg, 885, 2115);
+    uint16_t ch[10] = { 1500, 1500, 1000, 1500, 2000, 1000, 1000, 1000, 1000, 1000 };
+    rxIn.read(ch, 10, true);
+    m.msp.setRx(&rxIn, ch, 10);
+    p = m.get(101);
+    TEST_ASSERT_EQUAL_UINT32(1u << 1, le32(p, 6));
+    ch[4] = 1000;
+    ch[5] = 2000;
+    rxIn.read(ch, 10, true);
+    p = m.get(101);
+    TEST_ASSERT_EQUAL_UINT32(1u << 2, le32(p, 6));
+    ch[6] = 2000;
+    rxIn.read(ch, 10, true);
+    p = m.get(101);
+    TEST_ASSERT_EQUAL_UINT32(1u << 3, le32(p, 6));
+    ch[5] = 1000;   // ACRO: HEADFREE в ACRO не действует
+    rxIn.read(ch, 10, true);
+    p = m.get(101);
+    TEST_ASSERT_EQUAL_UINT32(0, le32(p, 6));
+    // в ARM — режим контроллера
+    m.bench.rc.mode = CopterMode::HORIZON;
+    m.bench.rc.armSwitch = true;
+    m.bench.run(0.05f);
+    TEST_ASSERT_TRUE(m.bench.ctl.isArmed());
+    p = m.get(101);
+    TEST_ASSERT_EQUAL_UINT32(1u | (1u << 2), le32(p, 6));
+    m.bench.rc.armSwitch = false;
+    m.bench.run(0.05f);
+}
+
 // Что очки спрашивают у полётника и что им нельзя.
 void test_msp_from_goggles_canvas_gps_and_safety()
 {
@@ -13000,6 +13099,7 @@ int main()
     RUN_TEST(test_msp_port_answers_goggles_and_never_tears_frames);
     RUN_TEST(test_msp_port_queue_and_rx_budget);
     RUN_TEST(test_msp_from_goggles_canvas_gps_and_safety);
+    RUN_TEST(test_msp_osd_config_for_dji_and_configurator);
     RUN_TEST(test_msp_adjustment_ranges);
     RUN_TEST(test_msp_vtx_follows_the_request);
     RUN_TEST(test_osd_output_params);
