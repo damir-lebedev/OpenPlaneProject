@@ -19,6 +19,7 @@
 #include "copter/Presets.h"
 #include "copter/RateController.h"
 #include "copter/RcSetup.h"
+#include "copter/ReturnBudget.h"
 #include "copter/Rssi.h"
 #include "copter/Vtx.h"
 #include "sensors/imu/HardwareLpf.h"
@@ -401,6 +402,7 @@ namespace copter
         PARAM_DEADRECK_MAX_S,
         PARAM_RTH_BREADCRUMBS,
         PARAM_RTH_PATH_M,
+        PARAM_RTH_ENERGY_MARGIN,
         PARAM_CRSF_TELEMETRY,
         PARAM_REPORT_CELL_VOLTAGE,     // 115b: GHST (copter/GhstTelemetry.h)
         PARAM_TLM_PROTOCOL,            // 119: SmartPort/iBUS (copter/RxTelemetry.h)
@@ -556,6 +558,7 @@ namespace copter
         PARAM_OSD_ESC_TMP_POS,
         PARAM_OSD_ESC_RPM_POS,
         PARAM_OSD_ADJUSTMENT_RANGE_POS,
+        PARAM_OSD_RTH_RESERVE_POS,
         PARAM_OSD_STAT_TIM_2,
         PARAM_OSD_STAT_MAX_ALT,
         PARAM_OSD_STAT_MAX_SPD,
@@ -580,6 +583,7 @@ namespace copter
         PARAM_OSD_WARN_GPS_SPOOF,
         PARAM_OSD_WARN_GEOFENCE,
         PARAM_OSD_WARN_LAUNCH_CONTROL,
+        PARAM_OSD_WARN_RTH,
         PARAM_OSD_ALT_ALARM,
         PARAM_OSD_CAP_ALARM,
         PARAM_OSD_LINK_QUALITY_ALARM,
@@ -1124,6 +1128,8 @@ namespace copter
               "возврат по своему следу: коптер ниже, чем летал на последних rth_path_m метрах (залетел под кроны, во двор), — сначала назад тем же путём, потом вверх и домой; у дома снижение только над точкой взлёта" },
             { "rth_path_m", kInt, kMaster, kGroupGps, 0, 1000, 100, kTable, "м", nullptr, 0,
               "сколько метров пути помнить для высоты возврата: не ниже наибольшей высоты на них + gps_rescue_initial_climb; 0 — выключено" },
+            { "rth_energy_margin", kInt, kMaster, kGroupGps, 0, 50, 5, kTable, "%", nullptr, 0,
+              "запас до возврата (как в INAV): столько % bat_capacity должно остаться после посадки дома; меньше — RTH NOW на OSD и в пульте" },
             { "crsf_telemetry", kEnum, kMaster, kGroupRx, 0, 1, 1, kTable, "", OFF_ON, 2,
               "телеметрия в пульт по CRSF и GHST: батарея, GPS, ориентация, режим; без неё нет и настройки с пульта (MSP)" },
             { "report_cell_voltage", kEnum, kMaster, kGroupRx, 0, 1, 0, kTable, "", OFF_ON, 2,
@@ -1432,6 +1438,8 @@ namespace copter
               "OSD: обороты моторов по DShot, строка на мотор — x + 32·y, +2048 — показан" },
             { "osd_adjustment_range_pos", kInt, kMaster, kGroupOsd, 0, 16383, 2182, kTable, "", nullptr, 0,
               "OSD: подстройка в полёте крутилкой (adjrange) — что и значение, 2 с — x + 32·y, +2048 — показан" },
+            { "osd_rth_reserve_pos", kInt, kMaster, kGroupOsd, 0, 16383, 2408, kTable, "", nullptr, 0,
+              "OSD: запас до возврата — сколько ещё лететь и успеть домой (ветер, мА·ч, просадка) — x + 32·y, +2048 — показан" },
             { "osd_stat_tim_2", kEnum, kMaster, kGroupOsd, 0, 1, 1, kTable, "", OFF_ON, 2,
               "статистика после полёта: время в полёте" },
             { "osd_stat_max_alt", kEnum, kMaster, kGroupOsd, 0, 1, 1, kTable, "", OFF_ON, 2,
@@ -1480,6 +1488,8 @@ namespace copter
               "предупреждение OSD: геозабор — FENCE, FENCE RETURN, FENCE NO GPS, FENCE LAND, FENCE ALT" },
             { "osd_warn_launch_control", kEnum, kMaster, kGroupOsd, 0, 1, 1, kTable, "", OFF_ON, 2,
               "предупреждение OSD: LAUNCH — launch control ждёт рывка газом" },
+            { "osd_warn_rth", kEnum, kMaster, kGroupOsd, 0, 1, 1, kTable, "", OFF_ON, 2,
+              "предупреждение OSD: RTH NOW — запас до дома кончился, NO RETURN — против ветра не долететь" },
             { "osd_alt_alarm", kInt, kMaster, kGroupOsd, 0, 10000, 100, kTable, "м", nullptr, 0,
               "выше — высота на OSD мигает; 0 — нет" },
             { "osd_cap_alarm", kInt, kMaster, kGroupOsd, 0, 20000, 2200, kTable, "мА·ч", nullptr, 0,
@@ -1871,6 +1881,25 @@ namespace copter
             c.invert = value(PARAM_RSSI_INVERT) > 0.5f;
             c.frameErrors = value(PARAM_RSSI_SRC_FRAME_ERRORS) > 0.5f;
             return c;
+        }
+
+        // Запас до возврата (copter/ReturnBudget.h): путь — как полетит GPS Rescue, батарея — её настройки.
+        // Банок — сколько насчитал BatteryMonitor (battery_cells = 0 — сам).
+        ReturnBudgetSettings returnBudgetSettings(uint8_t cells) const
+        {
+            ReturnBudgetSettings r;
+            r.groundSpeed = value(PARAM_GPS_RESCUE_GROUND_SPEED) * 0.01f;
+            r.maxAngleDeg = value(PARAM_GPS_RESCUE_MAX_ANGLE);
+            r.returnAltM = value(PARAM_GPS_RESCUE_RETURN_ALT);
+            r.ascendRate = value(PARAM_GPS_RESCUE_ASCEND_RATE) * 0.01f;
+            r.descendRate = value(PARAM_GPS_RESCUE_DESCEND_RATE) * 0.01f;
+            r.minStartDistM = value(PARAM_GPS_RESCUE_MIN_START_DIST);
+            const float capacity = value(PARAM_BAT_CAPACITY);
+            r.capacityMah = capacity > 0.0f ? capacity : value(PARAM_BATTERY_MAH);
+            r.marginPct = value(PARAM_RTH_ENERGY_MARGIN);
+            r.cells = cells;
+            r.minCellVolts = value(PARAM_VBAT_MIN_CELL_VOLTAGE) * 0.01f;
+            return r;
         }
 
         BatteryConfig batteryConfig() const
@@ -3195,9 +3224,9 @@ namespace copter
         uint8_t rateIndex = 0;
     };
 
-    static_assert(PARAM_OSD_ADJUSTMENT_RANGE_POS - PARAM_OSD_LINK_QUALITY_POS + 1 == OSD_ELEMENT_COUNT, "osd_*_pos и OsdElement разошлись");
+    static_assert(PARAM_OSD_RTH_RESERVE_POS - PARAM_OSD_LINK_QUALITY_POS + 1 == OSD_ELEMENT_COUNT, "osd_*_pos и OsdElement разошлись");
     static_assert(PARAM_OSD_STAT_OVERLOAD - PARAM_OSD_STAT_TIM_2 + 1 == OSD_STAT_COUNT, "osd_stat_* и OsdStat разошлись");
-    static_assert(PARAM_OSD_WARN_LAUNCH_CONTROL - PARAM_OSD_WARN_ARMING_DISABLE + 1 == OSD_WARN_COUNT, "osd_warn_* и OsdWarn разошлись");
+    static_assert(PARAM_OSD_WARN_RTH - PARAM_OSD_WARN_ARMING_DISABLE + 1 == OSD_WARN_COUNT, "osd_warn_* и OsdWarn разошлись");
 
     // Раскладка OSD из настроек osd_* (copter/Osd.h).
     inline OsdLayout osdLayoutFrom(const CopterParams& p)

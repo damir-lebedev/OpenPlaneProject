@@ -137,6 +137,7 @@ public:
     }
     // Перегрузка по току (copter/EscGuard.h) — в живые кадры.
     void setGuard(const copter::EscGuard* g) { link.setGuard(g); }
+    void setReturnBudget(const copter::ReturnBudget* b) { link.setReturnBudget(b); }
     // Барометр — во вкладку «Датчики» (давление, температура, высота).
     void setBaro(const BarometerSensor* b) { link.setSensors(&imu, b); }
     void setGyros(const copter::GyroPick* pick, const uint8_t* aliveMask, const copter::GyroAgreement* agreement, ImuSensor* second)

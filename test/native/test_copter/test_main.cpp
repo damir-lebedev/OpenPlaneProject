@@ -13485,6 +13485,275 @@ void test_flight_wear_vibration_and_esc_temperature()
     TEST_ASSERT_FALSE(w.hasVibration());   // ARM на столе — не пишем
 }
 
+// ---- P17: запас до возврата (copter/ReturnBudget.h) ----
+namespace
+{
+    ReturnBudgetSettings rbSettings()
+    {
+        ReturnBudgetSettings s;   // 7.5 м/с, 45°, 30 м, подъём 7.5, снижение 1.5
+        s.capacityMah = 1300.0f;
+        s.marginPct = 5.0f;
+        s.cells = 6;
+        s.minCellVolts = 3.3f;
+        return s;
+    }
+
+    ReturnBudgetInput rbFlying(float distM, float amps = 20.0f)
+    {
+        ReturnBudgetInput in;
+        in.armed = true;
+        in.home = true;
+        in.homeDistM = distM;
+        in.bearingHomeDeg = 0.0f;   // дом на севере
+        in.altAboveHomeM = 30.0f;   // уже на высоте возврата
+        in.dragK = 0.3f;
+        in.currentSensor = true;
+        in.amps = amps;
+        in.volts = 24.0f;
+        return in;
+    }
+
+    void rbRun(ReturnBudget& b, const ReturnBudgetSettings& s, const ReturnBudgetInput& in, float seconds)
+    {
+        for (int i = 0; i < static_cast<int>(seconds * 100.0f + 0.5f); ++i) b.update(s, in, 0.01f);
+    }
+}
+
+void test_return_budget_calm_and_unknown()
+{
+    const ReturnBudgetSettings s = rbSettings();
+    ReturnBudget b;
+    // без ARM, без дома, без датчика тока, пока учится, — ничего не утверждает
+    ReturnBudgetInput in = rbFlying(300.0f);
+    in.armed = false;
+    rbRun(b, s, in, 6.0f);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::UNKNOWN);
+    in = rbFlying(300.0f);
+    rbRun(b, s, in, 4.0f);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::UNKNOWN);   // < LEARN_S
+    rbRun(b, s, in, 2.0f);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::OK);
+    ReturnBudget nh;
+    in.home = false;
+    rbRun(nh, s, in, 6.0f);
+    TEST_ASSERT_TRUE(nh.verdict() == ReturnVerdict::UNKNOWN);
+    ReturnBudget nc;
+    in = rbFlying(300.0f);
+    in.currentSensor = false;
+    rbRun(nc, s, in, 6.0f);
+    TEST_ASSERT_TRUE(nc.verdict() == ReturnVerdict::UNKNOWN);
+
+    // штиль, висим (наклон 0): ток висения 20 А; путь 300 м за 40 с при 7.5 м/с,
+    // снижение 30 м за 20 с. Наклон возврата atan(0.3·7.5/g) ≈ 12.9° → ток ×1.04
+    const ReturnBudgetResult& r = b.result();
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 7.5f, r.homeSpeedMs);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 20.0f, r.hoverAmps);
+    TEST_ASSERT_FLOAT_WITHIN(0.3f, 20.8f, r.returnAmps);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 60.0f, r.homeSeconds);
+    const float homeMah = (r.returnAmps * 40.0f + 20.0f * 20.0f) / 3.6f;
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, homeMah, r.homeMah);
+    TEST_ASSERT_TRUE(r.limit == ReturnLimit::CAPACITY);   // спада напряжения ещё нет (< 150 мА·ч)
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 1235.0f - homeMah, r.reserveMah);
+    TEST_ASSERT_INT_WITHIN(2, static_cast<int>((1235.0f - homeMah) * 3.6f / 20.0f), r.reserveSeconds);
+
+    // ниже высоты возврата — подъём ×1.5 и дольше
+    ReturnBudget lo;
+    in = rbFlying(300.0f);
+    in.altAboveHomeM = 0.0f;
+    rbRun(lo, s, in, 6.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 64.0f, lo.result().homeSeconds);   // + 30 м за 4 с
+    TEST_ASSERT_TRUE(lo.result().homeMah > r.homeMah + (20.0f * 1.5f * 4.0f) / 3.6f - 1.0f);
+
+    // DISARM — всё заново
+    in.armed = false;
+    lo.update(s, in, 0.01f);
+    TEST_ASSERT_TRUE(lo.verdict() == ReturnVerdict::UNKNOWN);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, lo.result().hoverAmps);
+}
+
+void test_return_budget_wind()
+{
+    const ReturnBudgetSettings s = rbSettings();
+    // дом на севере; ветер с севера (дует на юг) 5 м/с — встречный
+    ReturnBudget head, tail, calm;
+    ReturnBudgetInput in = rbFlying(500.0f);
+    rbRun(calm, s, in, 6.0f);
+    in.windN = -5.0f;
+    rbRun(head, s, in, 6.0f);
+    in.windN = 5.0f;
+    rbRun(tail, s, in, 6.0f);
+    // скорость по земле прежняя (7.5), но против ветра — больше воздушная, больше наклон и ток
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.5f, head.result().airSpeedMs);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.5f, tail.result().airSpeedMs);
+    TEST_ASSERT_TRUE(head.result().homeMah > calm.result().homeMah);
+    TEST_ASSERT_TRUE(tail.result().homeMah < calm.result().homeMah);
+
+    // неуверенность ветра считается встречной
+    ReturnBudget unsure;
+    in.windN = 0.0f;
+    in.windSigma = 2.0f;
+    rbRun(unsure, s, in, 6.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 9.5f, unsure.result().airSpeedMs);
+
+    // gps_rescue_max_angle 45°, kdrag 0.3 → не быстрее g/0.3 ≈ 32.7 м/с по воздуху;
+    // встречный 30 м/с — по земле только 2.7 м/с
+    ReturnBudget storm;
+    in.windSigma = 0.0f;
+    in.windN = -30.0f;
+    rbRun(storm, s, in, 6.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 9.80665f / 0.3f - 30.0f, storm.result().homeSpeedMs);
+    TEST_ASSERT_TRUE(storm.verdict() == ReturnVerdict::TURN || storm.verdict() == ReturnVerdict::OK);
+
+    // встречный 33 м/с — домой не долететь: NO RETURN, но только через 2 с подряд
+    ReturnBudget hopeless;
+    in.windN = -33.0f;
+    rbRun(hopeless, s, in, 6.0f);   // 5 с учится, 1 с — ещё не подтверждено
+    TEST_ASSERT_TRUE(hopeless.verdict() == ReturnVerdict::OK);
+    rbRun(hopeless, s, in, 1.1f);
+    TEST_ASSERT_TRUE(hopeless.verdict() == ReturnVerdict::NO_RETURN);
+    TEST_ASSERT_EQUAL_STRING("NO RETURN", returnWarningText(hopeless.verdict()));
+    // ветер стих — сразу снимается
+    in.windN = 0.0f;
+    rbRun(hopeless, s, in, 0.1f);
+    TEST_ASSERT_TRUE(hopeless.verdict() == ReturnVerdict::OK);
+}
+
+void test_return_budget_turn_and_hysteresis()
+{
+    const ReturnBudgetSettings s = rbSettings();
+    ReturnBudget b;
+    ReturnBudgetInput in = rbFlying(800.0f);   // ≈ 107 с пути + 20 с снижения ≈ 740 мА·ч
+    rbRun(b, s, in, 6.0f);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::OK);
+    in.mahDrawn = 600.0f;                       // 1235 − 600 < 740 — пора
+    rbRun(b, s, in, 1.5f);
+    TEST_ASSERT_TRUE(b.result().reserveMah < 0.0f);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::OK);   // ещё не подтверждено
+    rbRun(b, s, in, 1.0f);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::TURN);
+    TEST_ASSERT_EQUAL_STRING("RTH NOW", returnWarningText(b.verdict()));
+    TEST_ASSERT_TRUE(b.result().reserveSeconds < 0);
+    // повернули домой: запас чуть больше нуля — RTH NOW держится (не мигать на границе)
+    in.homeDistM = 650.0f;
+    rbRun(b, s, in, 0.5f);
+    TEST_ASSERT_TRUE(b.result().reserveSeconds >= 0 && b.result().reserveSeconds < 10);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::TURN);
+    in.homeDistM = 500.0f;
+    rbRun(b, s, in, 0.5f);
+    TEST_ASSERT_TRUE(b.result().reserveSeconds >= 10);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::OK);
+
+    // ближе gps_rescue_min_start_dist Rescue не летит — и не предупреждаем
+    ReturnBudget near;
+    in = rbFlying(10.0f);
+    in.mahDrawn = 1300.0f;
+    rbRun(near, s, in, 9.0f);
+    TEST_ASSERT_TRUE(near.result().reserveMah < 0.0f);
+    TEST_ASSERT_TRUE(near.verdict() == ReturnVerdict::OK);
+}
+
+void test_return_budget_voltage_sag()
+{
+    // ёмкость не задана — по просадке: 6S, R = 20 мОм, 20 А.
+    ReturnBudgetSettings s = rbSettings();
+    s.capacityMah = 0.0f;
+    ReturnBudget b;
+    ReturnBudgetInput in = rbFlying(300.0f);
+    in.ohms = 0.020f;
+    in.volts = 25.2f - 20.0f * 0.020f;   // без нагрузки 25.2 В
+    rbRun(b, s, in, 6.0f);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::UNKNOWN);   // спад ещё не выучен, ёмкости нет
+    // 500 мА·ч — без нагрузки 24.2 В: спад 1 В на 500 мА·ч
+    in.mahDrawn = 500.0f;
+    in.volts = 24.2f - 20.0f * 0.020f;
+    rbRun(b, s, in, 20.0f);
+    const ReturnBudgetResult& r = b.result();
+    TEST_ASSERT_TRUE(r.limit == ReturnLimit::VOLTAGE);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::OK);
+    const float loaded = 24.2f - r.returnAmps * 0.020f;
+    TEST_ASSERT_FLOAT_WITHIN(0.02f, (loaded - 0.002f * r.homeMah) / 6.0f, r.endCellVolts);
+    TEST_ASSERT_FLOAT_WITHIN(5.0f, (loaded - 6.0f * 3.3f) / 0.002f - r.homeMah, r.reserveMah);
+
+    // с ёмкостью — берётся то, что раньше кончится
+    ReturnBudgetSettings both = rbSettings();
+    ReturnBudget c;
+    in.mahDrawn = 0.0f;
+    in.volts = 25.2f - 20.0f * 0.020f;
+    rbRun(c, both, in, 6.0f);
+    in.mahDrawn = 500.0f;
+    in.volts = 21.0f;                      // батарея устала: без нагрузки 21.4 В — спад 3.8 В на 500 мА·ч
+    rbRun(c, both, in, 20.0f);
+    TEST_ASSERT_TRUE(c.result().limit == ReturnLimit::VOLTAGE);
+    TEST_ASSERT_TRUE(c.result().reserveMah < 1235.0f - 500.0f - c.result().homeMah);
+}
+
+void test_return_budget_osd_crsf_params()
+{
+    // настройки — из GPS Rescue и батареи
+    CopterParams p;
+    TEST_ASSERT_TRUE(p.setValue(PARAM_RTH_ENERGY_MARGIN, 0, 12.0f));
+    TEST_ASSERT_TRUE(p.setValue(PARAM_GPS_RESCUE_GROUND_SPEED, 0, 1000.0f));
+    TEST_ASSERT_TRUE(p.setValue(PARAM_BAT_CAPACITY, 0, 1500.0f));
+    const ReturnBudgetSettings s = p.returnBudgetSettings(6);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 12.0f, s.marginPct);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 10.0f, s.groundSpeed);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1500.0f, s.capacityMah);
+    TEST_ASSERT_EQUAL_UINT8(6, s.cells);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 3.3f, s.minCellVolts);
+    TEST_ASSERT_EQUAL_UINT16(osdPos(8, 11), static_cast<uint16_t>(p.value(PARAM_OSD_RTH_RESERVE_POS)));
+
+    // OSD: ⌂+03:20; минус мигает; WIND — против ветра не долететь
+    const OsdLayout l = osdLayoutFrom(p);
+    OsdScreen scr;
+    scr.setRows(13);
+    auto row = [&scr](uint8_t r) {
+        std::string t;
+        for (uint8_t c = 0; c < OsdScreen::COLS; ++c) t += static_cast<char>(scr.at(r, c));
+        return t;
+    };
+    OsdData d;
+    d.armed = true;
+    d.rthVerdict = 1;
+    d.rthReserveS = 200;
+    scr.compose(d, l, nullptr);
+    TEST_ASSERT_EQUAL_HEX8(osdsym::HOME, scr.at(11, 8));
+    TEST_ASSERT_TRUE_MESSAGE(has(row(11), "+03:20"), row(11).c_str());
+    TEST_ASSERT_NULL(OsdScreen::warningText(d, l));
+    d.rthVerdict = 2;
+    d.rthReserveS = -40;
+    scr.compose(d, l, nullptr);
+    TEST_ASSERT_TRUE_MESSAGE(has(row(11), "-00:40"), row(11).c_str());
+    TEST_ASSERT_EQUAL_STRING("RTH NOW", OsdScreen::warningText(d, l));
+    d.blink = false;
+    scr.compose(d, l, nullptr);
+    TEST_ASSERT_FALSE(has(row(11), "-00:40"));
+    d.blink = true;
+    d.rthVerdict = 3;
+    scr.compose(d, l, nullptr);
+    TEST_ASSERT_TRUE_MESSAGE(has(row(11), "WIND"), row(11).c_str());
+    TEST_ASSERT_EQUAL_STRING("NO RETURN", OsdScreen::warningText(d, l));
+    d.rescue = true;                        // уже летит домой — не напоминаем
+    TEST_ASSERT_FALSE(OsdScreen::warningText(d, l) && strcmp(OsdScreen::warningText(d, l), "NO RETURN") == 0);
+    d.rescue = false;
+    d.rthVerdict = 0;                       // неизвестно — пусто
+    scr.compose(d, l, nullptr);
+    TEST_ASSERT_FALSE(has(row(11), "WIND"));
+    d.rthVerdict = 2;
+    TEST_ASSERT_TRUE(p.setValue(PARAM_OSD_WARN_RTH, 0, 0.0f));
+    TEST_ASSERT_NULL(OsdScreen::warningText(d, osdLayoutFrom(p)));
+
+    // пульт: к режиму через пробел, в 16 знаков
+    CrsfTelemetryData t;
+    CrsfTelemetry::modeName(t.mode, sizeof(t.mode), "ANGL", true, false);
+    CrsfTelemetry::appendWarning(t.mode, sizeof(t.mode), returnWarningText(ReturnVerdict::TURN));
+    TEST_ASSERT_EQUAL_STRING("ANGL RTH NOW", t.mode);
+    CrsfTelemetry::modeName(t.mode, sizeof(t.mode), "ANGL", true, false);
+    CrsfTelemetry::appendWarning(t.mode, sizeof(t.mode), returnWarningText(ReturnVerdict::NO_RETURN));
+    TEST_ASSERT_EQUAL_STRING("ANGL NO RETURN", t.mode);
+    CrsfTelemetry::appendWarning(t.mode, sizeof(t.mode), returnWarningText(ReturnVerdict::OK));
+    TEST_ASSERT_EQUAL_STRING("ANGL NO RETURN", t.mode);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -13763,5 +14032,10 @@ int main()
     RUN_TEST(test_camera_params_boxes_cli);
     RUN_TEST(test_cli_led_diff_and_flash);
     RUN_TEST(test_flight_wear_vibration_and_esc_temperature);
+    RUN_TEST(test_return_budget_calm_and_unknown);
+    RUN_TEST(test_return_budget_wind);
+    RUN_TEST(test_return_budget_turn_and_hysteresis);
+    RUN_TEST(test_return_budget_voltage_sag);
+    RUN_TEST(test_return_budget_osd_crsf_params);
     return UNITY_END();
 }

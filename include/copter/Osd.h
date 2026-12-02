@@ -130,6 +130,7 @@ namespace copter
         OSD_ESC_TMP,     // самый горячий регулятор, °C (EDT)
         OSD_ESC_RPM,     // обороты каждого мотора (двунаправленный DShot), столбиком
         OSD_ADJUSTMENT_RANGE,   // подстройка в полёте: что и сколько (adjrange)
+        OSD_RTH_RESERVE, // своё: запас сверх пути домой, мм:сс (copter/ReturnBudget.h, P17)
         OSD_ELEMENT_COUNT
     };
 
@@ -174,6 +175,7 @@ namespace copter
             { "esc_tmp", osdPos(23, 9, false), "температура самого горячего регулятора, °C" },
             { "esc_rpm", osdPos(1, 5, false), "обороты моторов, по строке на мотор" },
             { "adjustment_range", osdPos(6, 4), "подстройка в полёте крутилкой: что и новое значение (2 с)" },
+            { "rth_reserve", osdPos(8, 11), "запас до возврата: сколько ещё лететь и успеть домой с ветром и просадкой (+мм:сс, − мигает — пора)" },
         };
         return table[e < OSD_ELEMENT_COUNT ? e : 0];
     }
@@ -235,6 +237,7 @@ namespace copter
         OSD_WARN_GPS_SPOOF,  // своё: GPS подменяют (copter/GpsIntegrity.h)
         OSD_WARN_GEOFENCE,   // своё: геозабор (copter/Geofence.h)
         OSD_WARN_LAUNCH_CONTROL,   // LAUNCH: launch control ждёт рывка (copter/LaunchControl.h)
+        OSD_WARN_RTH,        // своё: RTH NOW — запас кончился, NO RETURN — ветер не пустит (copter/ReturnBudget.h)
         OSD_WARN_COUNT
     };
 
@@ -255,9 +258,11 @@ namespace copter
             { "gps_spoof", true, "GPS подменяют: GPS SPOOF — GPS выключен из навигации до посадки" },
             { "geofence", true, "геозабор: FENCE у края, FENCE RETURN — ведёт назад, FENCE NO GPS, FENCE LAND, FENCE ALT" },
             { "launch_control", true, "launch control ждёт рывка газом (LAUNCH)" },
+            { "rth", true, "запас до дома: RTH NOW — пора домой, NO RETURN — против ветра не долететь" },
         };
         return table[w < OSD_WARN_COUNT ? w : 0];
     }
+    static_assert(OSD_WARN_COUNT <= 16 && OSD_STAT_COUNT <= 16, "OsdLayout::warnings/stats — 16 бит: расширить");
 
     // Что и где показывать (из настроек; умолчание — как в таблицах выше).
     struct OsdLayout
@@ -353,6 +358,9 @@ namespace copter
         static constexpr uint32_t NO_RPM = 0xFFFFFFFFu;     // мотор не ответил
         uint8_t escRpmCount = 0;                            // 0 — оборотов по DShot нет
         uint32_t escRpm[ESC_MAX] = {};                      // об/мин
+        // запас до возврата (copter/ReturnBudget.h): 0 — неизвестно, 1 — OK, 2 — пора, 3 — ветер не пустит
+        uint8_t rthVerdict = 0;
+        int32_t rthReserveS = 0;
         const char* adjustName = nullptr;                   // подстройка в полёте (copter/Adjustments.h) — 2 с после
         int adjustValue = 0;
     };
@@ -506,6 +514,8 @@ namespace copter
             if (l.warn(OSD_WARN_FAIL_SAFE) && d.linkLost) return "RXLOSS";
             if (l.warn(OSD_WARN_BATT_CRITICAL) && d.batteryState == 3) return "BATT CRITICAL";
             if (l.warn(OSD_WARN_GPS_SPOOF) && d.gpsSpoof) return "GPS SPOOF";
+            if (l.warn(OSD_WARN_RTH) && d.armed && !d.rescue && d.rthVerdict == 2) return "RTH NOW";
+            if (l.warn(OSD_WARN_RTH) && d.armed && !d.rescue && d.rthVerdict == 3) return "NO RETURN";
             if (l.warn(OSD_WARN_GEOFENCE) && d.armed && d.fence) return d.fence;
             if (l.warn(OSD_WARN_POSHOLD) && d.armed && d.posHold) return d.posHold;
             if (l.warn(OSD_WARN_OVERLOAD) && d.armed && d.overload) return d.overload;
@@ -756,6 +766,22 @@ namespace copter
                     snprintf(s, n, "%s %d", d.adjustName, d.adjustValue);
                     print(y, x, s);
                     return;
+                case OSD_RTH_RESERVE:
+                {
+                    if (!d.armed || d.rthVerdict == 0) return;
+                    if (d.rthVerdict >= 2 && !d.blink) return;
+                    put(y, x, osdsym::HOME);
+                    if (d.rthVerdict == 3)
+                    {
+                        print(y, static_cast<uint8_t>(x + 1), "WIND");
+                        return;
+                    }
+                    const int32_t r = d.rthReserveS;
+                    s[0] = r < 0 ? '-' : '+';
+                    formatTime(s + 1, n - 1, static_cast<uint32_t>(r < 0 ? -r : r));
+                    print(y, static_cast<uint8_t>(x + 1), s);
+                    return;
+                }
                 case OSD_ELEMENT_COUNT:
                 default:
                     return;

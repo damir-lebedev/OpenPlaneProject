@@ -230,6 +230,9 @@ static int8_t motorAf[copter::CopterParams::MAX_MOTOR_OUTPUTS];
 copter::BatteryMonitor battery;
 // Перегрузка регулятора и батареи по току — copter/EscGuard.h.
 copter::EscGuard escGuard;
+// P17: запас до возврата (copter/ReturnBudget.h), считается в readBattery
+static copter::ReturnBudget returnBudget;
+static copter::ReturnBudgetSettings returnBudgetSettings;
 // EDT (dshot_edt): команда регуляторам при старте и повтор, если молчат.
 static copter::dshot::EdtEnabler edtEnabler;
 copter::Rssi rssi;   // сила сигнала пульта: канал, битые кадры или dBm CRSF (113)
@@ -568,6 +571,7 @@ static void applySettings()
     copterBuild = copterParams.buildSpec();
     battery.configure(copterParams.batteryConfig());
     escGuard.configure(copterParams.escGuardConfig(copterController.getTune().frame.count));
+    returnBudgetSettings = copterParams.returnBudgetSettings(battery.cells());
     const auto protocol = static_cast<copter::VtxProtocol>(static_cast<uint8_t>(copterParams.value(copter::PARAM_VTX_PROTOCOL)));
     if (protocol != vtxProtocol || !vtxPort.isConnected())
     {
@@ -798,6 +802,9 @@ static void fillTelemetry(copter::CrsfTelemetryData& d)
     const char* name = s.turtle ? "TURT" : rescue ? "RTH" : crsfModeName(mode);   // turtle mode — как OSD BF
     copter::CrsfTelemetry::modeName(d.mode, sizeof(d.mode), name, copterController.isArmed(),
                                     s.state == copter::CopterState::FAILSAFE && !rescue);
+    // P17: в пульт — к режиму «RTH NOW» / «NO RETURN» (датчик FM в EdgeTX)
+    if (copterController.isArmed() && !rescue && copterParams.value(copter::PARAM_OSD_WARN_RTH) > 0.5f)
+        copter::CrsfTelemetry::appendWarning(d.mode, sizeof(d.mode), copter::returnWarningText(returnBudget.verdict()));
 }
 
 // Следующий кадр телеметрии CRSF — в UART приёмника (copter/CrsfTelemetry.h).
@@ -1294,6 +1301,8 @@ static void composeOsd()
     if (!d.overload && escGuard.limiting()) d.overload = "CURRENT LIMIT";
     d.training = copter::trainingText(s.trainingFlags);
     d.launchControl = s.launch == copter::LaunchState::ACTIVE;
+    d.rthVerdict = static_cast<uint8_t>(returnBudget.verdict());
+    d.rthReserveS = returnBudget.result().reserveSeconds;
     d.fence = copter::geofenceText(s.fenceFlags);
     d.fenceRadiusM = copterController.getGeofence().settings().circle() ? copterController.getGeofence().settings().radiusM : 0.0f;
     fillFenceOsd(d, headingDeg());
@@ -1499,6 +1508,34 @@ static void runAdjustments()
         adjustUnsaved = false;
 }
 
+// P17: запас до возврата — ветер и kdrag из фильтра ориентации, дом из GPS,
+// ток и просадка из батареи (copter/ReturnBudget.h). 100 Гц вместе с батареей.
+
+static void updateReturnBudget()
+{
+    const copter::CopterStatus& s = copterController.getStatus();
+    const copter::AttitudeQuat& at = copterController.getAttitude();
+    copter::ReturnBudgetInput in;
+    in.armed = copterController.isArmed();
+    in.home = gpsHome.hasHome() && gpsHome.fix().valid;
+    in.homeDistM = gpsHome.distanceM();
+    in.bearingHomeDeg = gpsHome.bearingHomeDeg();
+    in.altAboveHomeM = s.altitude;
+    in.windN = at.windNorth();
+    in.windE = at.windEast();
+    in.windSigma = at.windSigma();
+    in.dragK = at.dragCoef();
+    const float c = cosf(s.roll * 0.017453293f) * cosf(s.pitch * 0.017453293f);
+    in.tiltDeg = acosf(fminf(1.0f, fmaxf(-1.0f, c))) * 57.29578f;
+    in.currentSensor = battery.hasCurrent();
+    in.amps = battery.amps();
+    in.mahDrawn = battery.mahDrawn();
+    in.volts = battery.volts();
+    in.ohms = battery.resistanceOhms();
+    returnBudgetSettings.cells = battery.cells();
+    returnBudget.update(returnBudgetSettings, in, 0.01f);
+}
+
 static void readBattery()
 {
     const EscCurrents esc = escCurrents();
@@ -1520,6 +1557,7 @@ static void readBattery()
     else
         escGuard.update(armed, esc.all, esc.sumA, 0.01f, esc.maxA);
     copterController.setOutputScale(escGuard.outputScale());
+    updateReturnBudget();
     autoProfile();
 }
 
@@ -2316,6 +2354,7 @@ void setup()
     copterConsole.setRxInput(&rxInput);
     copterConsole.setBattery(&battery);
     copterConsole.setGuard(&escGuard);
+    copterConsole.setReturnBudget(&returnBudget);
     copterConsole.setRssi(&rssi);
     copterConsole.setVtx(&vtx);
     copterConsole.setGps(&gps, &gpsHome);

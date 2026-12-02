@@ -90,6 +90,7 @@ public:
     void setRxInput(const copter::RxInput* input) { rxInput = input; }
     void setBattery(const copter::BatteryMonitor* monitor) { battery = monitor; }
     void setGuard(const copter::EscGuard* g) { guard = g; }
+    void setReturnBudget(const copter::ReturnBudget* b) { returnBudget = b; }
     // обороты и EDT регуляторов (dshot_edt) — строка "esc"
     void setMotorTelemetry(const copter::IMotorTelemetry* t) { motorTelemetry = t; }
     // 092: телеметрия регуляторов по проводу TLM — в ту же строку "esc"
@@ -561,6 +562,15 @@ public:
                   battery->wasFullWhenPluggedIn() ? "true" : "false");
             if (battery->hasCurrent()) w.add(",\"amps\":%.1f,\"mah\":%.0f", battery->amps(), battery->mahDrawn());
             if (battery->resistanceOhms() > 0.0f) w.add(",\"rbat\":%.1f", battery->resistanceOhms() * 1000.0f);
+        }
+        if (returnBudget && returnBudget->verdict() != copter::ReturnVerdict::UNKNOWN)
+        {
+            // P17: запас до возврата — [вердикт, запас с, путь домой с, мА·ч на путь, скорость домой м/с, упор, банка у дома В]
+            const copter::ReturnBudgetResult& r = returnBudget->result();
+            w.add(",\"rth\":[\"%s\",%ld,%.0f,%.0f,%.1f,\"%s\",%.2f]", copter::returnVerdictName(r.verdict),
+                  static_cast<long>(r.reserveSeconds), r.homeSeconds, r.homeMah, r.homeSpeedMs,
+                  r.limit == copter::ReturnLimit::VOLTAGE ? "V" : r.limit == copter::ReturnLimit::CAPACITY ? "MAH" : "",
+                  r.endCellVolts);
         }
         if (guard && battery && battery->hasCurrent())
         {
@@ -1477,6 +1487,7 @@ private:
     const copter::RxInput* rxInput = nullptr;
     const copter::BatteryMonitor* battery = nullptr;
     const copter::EscGuard* guard = nullptr;   // перегрузка по току (ovl, mma)
+    const copter::ReturnBudget* returnBudget = nullptr;   // запас до возврата (rth)
     const copter::IMotorTelemetry* motorTelemetry = nullptr;   // EDT -> "esc"
     const copter::EscSensor* escSensor = nullptr;               // 092: провод TLM -> "esc"
     const copter::Rssi* rssi = nullptr;        // сила сигнала пульта (rssi, rssisrc)

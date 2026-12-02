@@ -151,6 +151,15 @@ namespace copter
             snprintf(out, size, "%s%s", mode, armed ? "" : "*");
         }
 
+        // К режиму — предупреждение через пробел («ANGL RTH NOW»); nullptr — ничего.
+        static void appendWarning(char* mode, size_t size, const char* warning)
+        {
+            if (!warning || !*warning) return;
+            const size_t len = strnlen(mode, size);
+            if (len + 1 >= size) return;
+            snprintf(mode + len, size - len, " %s", warning);
+        }
+
     private:
         static constexpr uint8_t KINDS = 5;
 
