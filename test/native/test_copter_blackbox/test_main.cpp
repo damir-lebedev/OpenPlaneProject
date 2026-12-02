@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -515,8 +516,30 @@ void test_log_fields_and_debug_mode()
     gps.data.fixType = 3;
     gps.data.utcUnix = 1796135405u;
     f.box.setGps(&gps, nullptr);
+    // P17b: запас до дома кончился в полёте — событие RTH NOW и итог при DISARM
+    ReturnBudget rb;
+    ReturnBudgetSettings rs;
+    rs.capacityMah = 1300.0f;
+    rs.cells = 6;
+    f.box.setReturnBudget(&rb);
+    const std::function<void()> step = f.h.afterStep;
+    f.h.afterStep = [&] {
+        ReturnBudgetInput in;
+        in.armed = f.h.ctl.isArmed();
+        in.home = true;
+        in.homeDistM = 800.0f;
+        in.altAboveHomeM = 30.0f;
+        in.currentSensor = true;
+        in.amps = 20.0f;
+        in.mahDrawn = 900.0f;   // 1235 − 900 < пути домой
+        rb.update(rs, in, 0.001f);
+        step();
+    };
     f.fly();
     const std::vector<Rec> recs = readFlight(f.storage, 1);
+    TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "запас до дома: RTH NOW -"));
+    TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "запас до дома: наименьший -"));
+    TEST_ASSERT_EQUAL_UINT16(1, f.box.returnFlightLog().turnCount());
     TEST_ASSERT_TRUE(hasText(recs, REC_EVENT, "GPS время: 2026-12-01 14:30:05 UTC"));
     {
         int times = 0;

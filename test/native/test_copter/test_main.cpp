@@ -13754,6 +13754,119 @@ void test_return_budget_osd_crsf_params()
     TEST_ASSERT_EQUAL_STRING("ANGL NO RETURN", t.mode);
 }
 
+// P17b: запас до дома в чёрный ящик (смены вердикта, наименьший за полёт) и в статистику OSD.
+void test_return_budget_flight_log_and_stats()
+{
+    const ReturnBudgetSettings s = rbSettings();
+    ReturnBudget b;
+    ReturnFlightLog log;
+    std::vector<std::string> events;
+    char t[200];
+    auto run = [&](const ReturnBudgetInput& in, float seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 100.0f + 0.5f); ++i)
+        {
+            b.update(s, in, 0.01f);
+            if (log.update(in.armed, b.result(), t, sizeof(t))) events.push_back(t);
+        }
+    };
+    ReturnBudgetInput in = rbFlying(800.0f);
+    run(in, 6.0f);                              // выучился — OK, событий нет (не было плохого)
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::OK);
+    TEST_ASSERT_EQUAL(0, static_cast<int>(events.size()));
+    TEST_ASSERT_TRUE(log.hasMin());
+    const int32_t okMin = log.minReserveSeconds();
+    TEST_ASSERT_TRUE(okMin > 0);
+    in.mahDrawn = 600.0f;                       // пора домой
+    run(in, 2.5f);
+    TEST_ASSERT_TRUE(b.verdict() == ReturnVerdict::TURN);
+    TEST_ASSERT_EQUAL(1, static_cast<int>(events.size()));
+    TEST_ASSERT_TRUE_MESSAGE(has(events[0], "запас до дома: RTH NOW -"), events[0].c_str());
+    TEST_ASSERT_TRUE_MESSAGE(has(events[0], "не хватает ") && has(events[0], "(ёмкость)"), events[0].c_str());
+    TEST_ASSERT_TRUE(log.minReserveSeconds() < 0);
+    TEST_ASSERT_TRUE(log.minReserveMah() < 0.0f);
+    in.homeDistM = 500.0f;                      // повернул домой — снова хватает
+    run(in, 0.5f);
+    TEST_ASSERT_EQUAL(2, static_cast<int>(events.size()));
+    TEST_ASSERT_TRUE_MESSAGE(has(events[1], "запас до дома: снова есть +"), events[1].c_str());
+    in.windN = -40.0f;                          // встречный сильнее коптера (может ~33 м/с)
+    run(in, 2.5f);
+    TEST_ASSERT_EQUAL(3, static_cast<int>(events.size()));
+    TEST_ASSERT_TRUE_MESSAGE(has(events[2], "запас до дома: NO RETURN"), events[2].c_str());
+    TEST_ASSERT_EQUAL_UINT16(2, log.turnCount());
+    const int32_t worst = log.minReserveSeconds();
+
+    // DISARM: итог остаётся до следующего ARM
+    in.armed = false;
+    run(in, 0.1f);
+    TEST_ASSERT_TRUE(log.summary(t, sizeof(t)));
+    char want[32];
+    formatReserve(want, sizeof(want), worst);
+    TEST_ASSERT_TRUE_MESSAGE(has(t, (std::string("запас до дома: наименьший ") + want).c_str()), t);
+    TEST_ASSERT_TRUE_MESSAGE(has(t, "RTH NOW: 2"), t);
+    in.armed = true;                            // новый полёт — с чистого листа
+    in.windN = 0.0f;
+    in.mahDrawn = 0.0f;
+    run(in, 1.0f);                              // ещё учится — UNKNOWN
+    TEST_ASSERT_FALSE(log.hasMin());
+    TEST_ASSERT_FALSE(log.summary(t, sizeof(t)));
+    TEST_ASSERT_EQUAL_UINT16(0, log.turnCount());
+
+    formatReserve(want, sizeof(want), -40);
+    TEST_ASSERT_EQUAL_STRING("-00:40", want);
+    formatReserve(want, sizeof(want), 200);
+    TEST_ASSERT_EQUAL_STRING("+03:20", want);
+
+    // статистика OSD: наименьший запас за полёт, только когда он считался
+    CopterParams p;
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, p.value(PARAM_OSD_STAT_MIN_RTH_RESERVE));
+    TEST_ASSERT_EQUAL(PARAM_OSD_STAT_MIN_RTH_RESERVE, findParam("osd_stat_min_rth_reserve"));
+    const OsdLayout l = osdLayoutFrom(p);
+    TEST_ASSERT_TRUE(l.stat(OSD_STAT_MIN_RTH_RESERVE));
+    OsdStats st;
+    OsdData d;
+    d.armed = true;
+    d.flightSeconds = 60;
+    d.rthVerdict = 1;
+    d.rthReserveS = 200;
+    st.update(d, 0);
+    d.rthVerdict = 2;
+    d.rthReserveS = -40;
+    st.update(d, 10);
+    d.rthVerdict = 1;
+    d.rthReserveS = 30;
+    st.update(d, 20);
+    d.rthVerdict = 3;                           // NO RETURN — секунд нет, минимум не трогаем
+    d.rthReserveS = -500;
+    st.update(d, 30);
+    d.armed = false;
+    st.update(d, 40);
+    TEST_ASSERT_TRUE(st.hasRthReserve);
+    TEST_ASSERT_EQUAL_INT32(-40, st.minRthReserveS);
+    OsdScreen scr;
+    auto screen = [&scr](uint8_t rows) {
+        std::string all;
+        for (uint8_t r = 0; r < rows; ++r)
+            for (uint8_t c = 0; c < OsdScreen::COLS; ++c) all += static_cast<char>(scr.at(r, c));
+        return all;
+    };
+    scr.setRows(13);                            // NTSC: все строки статистики влезают
+    scr.compose(d, l, &st);
+    TEST_ASSERT_TRUE_MESSAGE(has(screen(13), "MIN RTH RESERVE -00:40"), screen(13).c_str());
+    TEST_ASSERT_TRUE(p.setValue(PARAM_OSD_STAT_MIN_RTH_RESERVE, 0, 0.0f));
+    scr.compose(d, osdLayoutFrom(p), &st);
+    TEST_ASSERT_FALSE(has(screen(13), "MIN RTH"));
+    // без GPS/датчика тока — строки нет
+    OsdStats none;
+    OsdData q;
+    q.armed = true;
+    q.flightSeconds = 30;
+    none.update(q, 0);
+    q.armed = false;
+    none.update(q, 100);
+    scr.compose(q, l, &none);
+    TEST_ASSERT_FALSE(has(screen(13), "MIN RTH"));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -14037,5 +14150,6 @@ int main()
     RUN_TEST(test_return_budget_turn_and_hysteresis);
     RUN_TEST(test_return_budget_voltage_sag);
     RUN_TEST(test_return_budget_osd_crsf_params);
+    RUN_TEST(test_return_budget_flight_log_and_stats);
     return UNITY_END();
 }

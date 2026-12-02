@@ -2014,6 +2014,7 @@ static void setupBlackBox()
     }
     copterBlackBox.setBattery(&battery);
     copterBlackBox.setGuard(&escGuard);
+    copterBlackBox.setReturnBudget(&returnBudget);
     copterBlackBox.setGps(&gps, &gpsHome);
     copterBlackBox.setSensors(&imuSensor, &baroSensor);
 #if defined(COPTER_BLACKBOX_SD_SPI) && defined(ARDUINO_ARCH_STM32)
@@ -2061,6 +2062,7 @@ static void setupBlackBox()
     copterBlackBox.setMinFreeBytes(blackBoxFlash.size() / 2);
     copterBlackBox.setBattery(&battery);
     copterBlackBox.setGuard(&escGuard);
+    copterBlackBox.setReturnBudget(&returnBudget);
     copterBlackBox.setGps(&gps, &gpsHome);
     copterBlackBox.setSensors(&imuSensor, &baroSensor);
 #if defined(ARDUINO_ARCH_STM32)

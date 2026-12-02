@@ -22,7 +22,9 @@
 // Чистая логика без Arduino; тесты — test/native/test_copter.
 
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 namespace copter
 {
@@ -290,5 +292,95 @@ namespace copter
         float badS = 0.0f;
         ReturnVerdict shown = ReturnVerdict::UNKNOWN;
         bool wasArmed = false;
+    };
+
+    // «+мм:сс» / «-мм:сс» — запас в секундах, как на OSD (⌂+03:20).
+    inline void formatReserve(char* out, size_t size, int32_t seconds)
+    {
+        const uint32_t a = static_cast<uint32_t>(seconds < 0 ? -seconds : seconds);
+        snprintf(out, size, "%c%02lu:%02lu", seconds < 0 ? '-' : '+', static_cast<unsigned long>(a / 60 % 100),
+                 static_cast<unsigned long>(a % 60));
+    }
+
+    // Запас до дома за полёт (P17b) — для чёрного ящика: смены вердикта
+    // событием («запас до дома: RTH NOW …») и наименьший запас за полёт
+    // (событием при DISARM; Studio кладёт его в журнал пилота). Сброс — при ARM.
+    class ReturnFlightLog
+    {
+    public:
+        // Каждый такт ящика. true — вердикт сменился, в text — событие.
+        bool update(bool armed, const ReturnBudgetResult& r, char* text, size_t size)
+        {
+            if (armed && !wasArmed)
+            {
+                last = ReturnVerdict::UNKNOWN;
+                minValid = false;
+                minS = 0;
+                minMah = 0.0f;
+                turns = 0;
+            }
+            wasArmed = armed;
+            if (!armed) return false;
+            if (r.verdict == ReturnVerdict::OK || r.verdict == ReturnVerdict::TURN)
+            {
+                if (!minValid || r.reserveSeconds < minS)
+                {
+                    minS = r.reserveSeconds;
+                    minMah = r.reserveMah;
+                }
+                minValid = true;
+            }
+            const ReturnVerdict was = last;
+            if (r.verdict == was) return false;
+            last = r.verdict;
+            char t[12];
+            switch (r.verdict)
+            {
+                case ReturnVerdict::TURN:
+                    ++turns;
+                    formatReserve(t, sizeof(t), r.reserveSeconds);
+                    snprintf(text, size, "запас до дома: RTH NOW %s — не хватает %.0f мА·ч, на возврат %.0f мА·ч за %.0f с (%s)", t,
+                             static_cast<double>(-r.reserveMah), static_cast<double>(r.homeMah), static_cast<double>(r.homeSeconds),
+                             r.limit == ReturnLimit::VOLTAGE ? "просадка" : "ёмкость");
+                    return true;
+                case ReturnVerdict::NO_RETURN:
+                    ++turns;
+                    snprintf(text, size, "запас до дома: NO RETURN — против ветра не долететь (%.1f м/с относительно воздуха)",
+                             static_cast<double>(r.airSpeedMs));
+                    return true;
+                case ReturnVerdict::OK:
+                    if (was != ReturnVerdict::TURN && was != ReturnVerdict::NO_RETURN) return false;
+                    formatReserve(t, sizeof(t), r.reserveSeconds);
+                    snprintf(text, size, "запас до дома: снова есть %s", t);
+                    return true;
+                case ReturnVerdict::UNKNOWN:
+                default:
+                    return false;
+            }
+        }
+
+        // Итог полёта для события при DISARM; false — запас ни разу не считался.
+        bool summary(char* text, size_t size) const
+        {
+            if (!minValid) return false;
+            char t[12];
+            formatReserve(t, sizeof(t), minS);
+            snprintf(text, size, "запас до дома: наименьший %s (%.0f мА·ч), RTH NOW: %u", t, static_cast<double>(minMah),
+                     static_cast<unsigned>(turns));
+            return true;
+        }
+
+        bool hasMin() const { return minValid; }
+        int32_t minReserveSeconds() const { return minS; }
+        float minReserveMah() const { return minMah; }
+        uint16_t turnCount() const { return turns; }
+
+    private:
+        ReturnVerdict last = ReturnVerdict::UNKNOWN;
+        bool wasArmed = false;
+        bool minValid = false;
+        int32_t minS = 0;
+        float minMah = 0.0f;
+        uint16_t turns = 0;
     };
 }

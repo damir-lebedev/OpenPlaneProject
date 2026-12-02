@@ -569,6 +569,7 @@ namespace copter
         PARAM_OSD_STAT_MAX_CURR,
         PARAM_OSD_STAT_MIN_LINK_QUALITY,
         PARAM_OSD_STAT_OVERLOAD,
+        PARAM_OSD_STAT_MIN_RTH_RESERVE,
         PARAM_OSD_WARN_ARMING_DISABLE,
         PARAM_OSD_WARN_BATT_NOT_FULL,
         PARAM_OSD_WARN_BATT_WARNING,
@@ -1460,6 +1461,8 @@ namespace copter
               "статистика после полёта: наименьшее качество связи" },
             { "osd_stat_overload", kEnum, kMaster, kGroupOsd, 0, 1, 1, kTable, "", OFF_ON, 2,
               "статистика после полёта: перегрузки регулятора и батареи по току (если были)" },
+            { "osd_stat_min_rth_reserve", kEnum, kMaster, kGroupOsd, 0, 1, 1, kTable, "", OFF_ON, 2,
+              "статистика после полёта: наименьший запас до дома (как ⌂ на экране; нужны GPS и датчик тока)" },
             { "osd_warn_arming_disable", kEnum, kMaster, kGroupOsd, 0, 1, 1, kTable, "", OFF_ON, 2,
               "предупреждение OSD: без ARM — почему не армится, словом (NO RADIO, THR DOWN…)" },
             { "osd_warn_batt_not_full", kEnum, kMaster, kGroupOsd, 0, 1, 1, kTable, "", OFF_ON, 2,
@@ -3225,7 +3228,7 @@ namespace copter
     };
 
     static_assert(PARAM_OSD_RTH_RESERVE_POS - PARAM_OSD_LINK_QUALITY_POS + 1 == OSD_ELEMENT_COUNT, "osd_*_pos и OsdElement разошлись");
-    static_assert(PARAM_OSD_STAT_OVERLOAD - PARAM_OSD_STAT_TIM_2 + 1 == OSD_STAT_COUNT, "osd_stat_* и OsdStat разошлись");
+    static_assert(PARAM_OSD_STAT_MIN_RTH_RESERVE - PARAM_OSD_STAT_TIM_2 + 1 == OSD_STAT_COUNT, "osd_stat_* и OsdStat разошлись");
     static_assert(PARAM_OSD_WARN_RTH - PARAM_OSD_WARN_ARMING_DISABLE + 1 == OSD_WARN_COUNT, "osd_warn_* и OsdWarn разошлись");
 
     // Раскладка OSD из настроек osd_* (copter/Osd.h).

@@ -72,6 +72,9 @@ public:
 
     void setBattery(const copter::BatteryMonitor* b) { battery = b; }
     void setGuard(const copter::EscGuard* g) { guard = g; }
+    // P17b: запас до дома — смены вердикта и наименьший за полёт событиями
+    void setReturnBudget(const copter::ReturnBudget* b) { returnBudget = b; }
+    const copter::ReturnFlightLog& returnFlightLog() const { return rthLog; }
     // P15: наибольшая температура регуляторов сейчас, °C (<0 — не сообщают); 100 Гц
     void setEscTemperature(int16_t c)
     {
@@ -268,6 +271,8 @@ private:
     const copter::BatteryMonitor* battery = nullptr;
     const copter::EscGuard* guard = nullptr;
     copter::FlightWear wear;   // P15: вибрации и нагрев за полёт
+    const copter::ReturnBudget* returnBudget = nullptr;
+    copter::ReturnFlightLog rthLog;   // P17b
     const GpsSensor* gps = nullptr;
     const copter::GpsHome* home = nullptr;
     const ImuSensor* imu = nullptr;
@@ -405,6 +410,12 @@ private:
             if (armed) wear.reset();
             // P15: вибрации и нагрев регуляторов за полёт — Studio ведёт по ним ТО
             if (!first && !armed) wearEvent();
+            // P17b: наименьший запас до дома за полёт — Studio кладёт в журнал пилота
+            if (!first && !armed)
+            {
+                char t[200];
+                if (rthLog.summary(t, sizeof(t))) event("%s", t);
+            }
             // P14: сопротивление батареи по просадке за полёт — Studio ведёт по нему износ
             if (!first && !armed && battery && battery->resistanceOhms() > 0.0f)
             {
@@ -532,6 +543,11 @@ private:
                 event("перегрузка: кончилась");
             }
             seen.overload = static_cast<uint8_t>(o);
+        }
+        if (returnBudget)
+        {
+            char t[200];
+            if (rthLog.update(armed, returnBudget->result(), t, sizeof(t))) event("%s", t);
         }
         if (params.pidProfile() != seen.pidProfile || params.rateProfile() != seen.rateProfile)
         {

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "copter/GeoZones.h"   // segmentDistance — стороны поля на радаре
+#include "copter/ReturnBudget.h"   // formatReserve — запас до дома
 
 // ============================================================
 // OSD коптера — что рисуется поверх картинки камеры (чип AT7456E/MAX7456,
@@ -193,6 +194,7 @@ namespace copter
         OSD_STAT_MAX_CURR,
         OSD_STAT_MIN_LINK_QUALITY,
         OSD_STAT_OVERLOAD,   // своё: перегрузки по току за полёт (copter/EscGuard.h)
+        OSD_STAT_MIN_RTH_RESERVE,   // своё: наименьший запас до дома за полёт (copter/ReturnBudget.h)
         OSD_STAT_COUNT
     };
 
@@ -216,6 +218,7 @@ namespace copter
             { "max_curr", true, "наибольший ток" },
             { "min_link_quality", true, "наименьшее качество связи" },
             { "overload", true, "перегрузки по току: сколько раз регулятор и батарея (если были)" },
+            { "min_rth_reserve", true, "наименьший запас до дома: сколько ещё можно было лететь и вернуться" },
         };
         return table[s < OSD_STAT_COUNT ? s : 0];
     }
@@ -388,6 +391,12 @@ namespace copter
                 if (d.linkQuality >= 0) minLq = minLq < 0 ? d.linkQuality : (d.linkQuality < minLq ? d.linkQuality : minLq);
                 escOverloads = d.escOverloads;
                 batteryOverloads = d.batteryOverloads;
+                // запас считался (OK или RTH NOW) — наименьший за полёт
+                if (d.rthVerdict == 1 || d.rthVerdict == 2)
+                {
+                    if (!hasRthReserve || d.rthReserveS < minRthReserveS) minRthReserveS = d.rthReserveS;
+                    hasRthReserve = true;
+                }
             }
             else if (wasArmed && flightSeconds >= MIN_FLIGHT_S)
             {
@@ -412,6 +421,8 @@ namespace copter
         int16_t minLq = -1;
         uint16_t escOverloads = 0, batteryOverloads = 0;
         bool hasCurrent = false;
+        bool hasRthReserve = false;
+        int32_t minRthReserveS = 0;
 
     private:
         void reset()
@@ -919,6 +930,11 @@ namespace copter
                 else if (st.escOverloads) snprintf(s, sizeof(s), "ESC %uX", static_cast<unsigned>(st.escOverloads));
                 else snprintf(s, sizeof(s), "BATT %uX", static_cast<unsigned>(st.batteryOverloads));
                 line("OVERLOAD", s);
+            }
+            if (l.stat(OSD_STAT_MIN_RTH_RESERVE) && st.hasRthReserve)
+            {
+                formatReserve(s, sizeof(s), st.minRthReserveS);
+                line("MIN RTH RESERVE", s);
             }
         }
 
