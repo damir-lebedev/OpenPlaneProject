@@ -41,6 +41,7 @@
 #include "copter/CrsfMsp.h"
 #include "copter/CrsfTelemetry.h"
 #include "copter/RxTelemetry.h"
+#include "copter/MavlinkLink.h"
 #include "copter/GhstTelemetry.h"
 #include "copter/DisplayPort.h"
 #include "copter/Compass.h"
@@ -456,6 +457,12 @@ static uint32_t lastLedMs = 0;
 // а буферы Uart — больше килобайта.
 static Stm32CameraControl* cameraPwm = nullptr;
 static Stm32EscSensorPort* rcDevicePort = nullptr;   // простой UART, как у провода телеметрии ESC
+// 162: MAVLink на своём UART (copter/MavlinkLink.h): наземная станция
+static Stm32EscSensorPort* mavlinkPort = nullptr;
+static copter::MavlinkLink mavlink;
+static copter::MavlinkData mavlinkData;
+static copter::CopterOutputs mavlinkOut;
+static uint32_t lastMavlinkDataMs = 0;
 static copter::cam::Camera camera;
 static uint32_t lastCameraMs = 0;
 
@@ -818,24 +825,24 @@ static void sendTelemetry()
 }
 
 // 119: снимок для SmartPort / iBUS — раз в 50 мс, ответы на опрос — каждый такт.
-static void updateRxTelemetryData()
+static void fillRxTelemetry(copter::GhstTelemetryData& d)
 {
-    fillTelemetry(tlmData);
+    fillTelemetry(d);
     const copter::CopterStatus& s = copterController.getStatus();
-    tlmData.armed = copterController.isArmed();
-    tlmData.armReady = s.armBlockers == 0;
-    tlmData.cellVolts = battery.cells() ? battery.averageCellVolts() : 0.0f;
-    tlmData.heightM = s.altitude;
-    tlmData.homeSet = gpsHome.hasHome();
-    tlmData.homeDistM = tlmData.homeSet ? gpsHome.distanceM() : 0.0f;
-    tlmData.homeBearingDeg = gpsHome.bearingHomeDeg();
-    tlmData.hasMag = compass != nullptr;
-    tlmData.hasBaro = baroSensor.isAvailable();
+    d.armed = copterController.isArmed();
+    d.armReady = s.armBlockers == 0;
+    d.cellVolts = battery.cells() ? battery.averageCellVolts() : 0.0f;
+    d.heightM = s.altitude;
+    d.homeSet = gpsHome.hasHome();
+    d.homeDistM = d.homeSet ? gpsHome.distanceM() : 0.0f;
+    d.homeBearingDeg = gpsHome.bearingHomeDeg();
+    d.hasMag = compass != nullptr;
+    d.hasBaro = baroSensor.isAvailable();
     const bool rescue = (s.rescuePhase != copter::RescuePhase::IDLE && s.rescuePhase != copter::RescuePhase::ABORT) ||
                         s.deadReckPhase != copter::DeadReckonPhase::IDLE;
-    const copter::CopterMode mode = tlmData.armed ? s.mode : switchMode;
+    const copter::CopterMode mode = d.armed ? s.mode : switchMode;
     using F = copter::TlmFlight;
-    tlmData.flight = s.turtle ? F::TURTLE
+    d.flight = s.turtle ? F::TURTLE
                      : rescue ? F::RESCUE
                      : s.state == copter::CopterState::FAILSAFE ? F::FAILSAFE
                      : mode == copter::CopterMode::ANGLE ? F::ANGLE
@@ -843,6 +850,63 @@ static void updateRxTelemetryData()
                      : mode == copter::CopterMode::ALT_HOLD ? F::ALT_HOLD
                      : mode == copter::CopterMode::POS_HOLD ? F::POS_HOLD
                      : F::ACRO;
+}
+
+static void updateRxTelemetryData() { fillRxTelemetry(tlmData); }
+
+// 162: снимок для наземной станции — раз в 20 мс, кадры — пока есть место в UART.
+static void updateMavlinkData()
+{
+    copter::MavlinkData& d = mavlinkData;
+    const bool cellVoltage = tlmData.cellVoltage;
+    fillRxTelemetry(d);
+    d.cellVoltage = cellVoltage;
+    const copter::CopterStatus& s = copterController.getStatus();
+    for (uint8_t i = 0; i < 3; ++i) d.rates[i] = s.rates[i];
+    d.gpsPresent = gpsPortOn || gps.isAvailable();
+    d.gpsFix = gpsHome.fix().valid;
+    d.gpsAccuracyM = gpsHome.fix().accuracyM;
+    d.homeLatitude = gpsHome.homeLatitude();
+    d.homeLongitude = gpsHome.homeLongitude();
+    d.homeAltitudeM = gpsHome.homeAltitudeM();
+    d.rcCount = rcSeen ? (Config::RC_CHANNELS < 18 ? Config::RC_CHANNELS : 18) : 0;
+    const uint16_t* ch = rcReceiver.getState().data();
+    for (uint8_t i = 0; i < d.rcCount; ++i) d.rc[i] = ch[i];
+    d.linkOk = rcSeen && rcLinkOk;
+    const int16_t r = rssi.percent();
+    d.rssiPercent = r < 0 ? 255 : static_cast<uint8_t>(r > 100 ? 100 : r);
+    d.motorCount = mavlinkOut.count < 8 ? mavlinkOut.count : 8;
+    for (uint8_t i = 0; i < d.motorCount; ++i) d.motor[i] = mavlinkOut.spinning ? mavlinkOut.motor[i] : 0.0f;
+    d.throttle = s.throttle;
+    const uint32_t cpu = copterConsole.cpuPercent();
+    d.loadPermille = static_cast<uint16_t>(cpu >= 100 ? 1000 : cpu * 10);
+    d.imuOk = s.imuOk;
+    d.hasCurrent = battery.hasCurrent();
+    d.battery = battery.state() == copter::BatteryState::NOT_PRESENT ? copter::BatteryState::NOT_PRESENT : battery.alertState();
+    d.returnVerdict = returnBudget.verdict();
+}
+
+static void serviceMavlink()
+{
+    if (!mavlinkPort || !mavlinkPort->isOpen()) return;
+    const uint32_t now = millis();
+    int c;
+    for (int n = 0; n < 128 && (c = mavlinkPort->read()) >= 0; ++n) mavlink.feed(static_cast<uint8_t>(c), now);
+    if (now - lastMavlinkDataMs >= 20)
+    {
+        lastMavlinkDataMs = now;
+        updateMavlinkData();
+        mavlink.observe(mavlinkData);
+    }
+    // не больше двух кадров за такт: запись в порт не ждёт
+    uint8_t frame[copter::MavlinkLink::MAX_FRAME];
+    for (uint8_t i = 0; i < 2; ++i)
+    {
+        const int room = mavlinkPort->availableForWrite();
+        const size_t n = mavlink.next(mavlinkData, copterParams, now, frame, room > 0 ? static_cast<size_t>(room) : 0);
+        if (!n) break;
+        mavlinkPort->write(frame, n);
+    }
 }
 
 static void serviceRxTelemetry()
@@ -1712,6 +1776,8 @@ static void flightTask(void*)
         vtx.update(millis());
         pollDevicePort(vtxWanted);
         serviceRxTelemetry();
+        mavlinkOut = out;
+        serviceMavlink();
         copterConsole.mspHandler().setVtx(&vtx.state(), vtx.levelCount());
         copterConsole.setOutputs(out);
         copterConsole.setHeading(headingDeg());
@@ -1854,6 +1920,21 @@ static void setupPorts()
         if (rcDevicePort) rcDevicePort->close();
         camera.device.stop();
         if (camUart) Serial.printf("Порты: камера RunCam на UART%u — не открылся (нет памяти или ножек).\n", camUart);
+    }
+    // 162: MAVLink — RX и TX, скорость mavlink_baud
+    const uint8_t mavUart = m[copter::PortRole::MAVLINK];
+    if (mavUart && !mavlinkPort) mavlinkPort = new (std::nothrow) Stm32EscSensorPort();
+    const uint32_t mavBaud = copter::mavlink::baud(copterParams.value(copter::PARAM_MAVLINK_BAUD));
+    if (mavUart && mavlinkPort &&
+        mavlinkPort->open(Config::PORT_UART_RX[mavUart], Config::PORT_UART_TX[mavUart], false, mavBaud))
+    {
+        mavlink.reset(millis());
+        Serial.printf("Порты: MAVLink на UART%u, %lu бод.\n", mavUart, static_cast<unsigned long>(mavBaud));
+    }
+    else
+    {
+        if (mavlinkPort) mavlinkPort->close();
+        if (mavUart) Serial.printf("Порты: MAVLink на UART%u — не открылся (нет памяти или ножек).\n", mavUart);
     }
     Serial.printf("Порты: приёмник UART%u, GPS UART%u, MSP UART%u, ESC UART%u, VTX UART%u, телеметрия UART%u %s, камера UART%u (0 — нет; serial — как в BF)\n",
                   m[copter::PortRole::RX], m[copter::PortRole::GPS], m[copter::PortRole::MSP],

@@ -77,6 +77,8 @@ public:
     int read() { return serial ? serial->read() : -1; }
     // Тот же порт под камеру RunCam (156): там ответ идёт обратно по TX.
     size_t write(const uint8_t* p, size_t n) { return serial ? serial->write(p, n) : 0; }
+    // Свободно в буфере передачи (MAVLink, 162): кадр целиком или в следующий такт.
+    int availableForWrite() { return serial ? serial->availableForWrite() : 0; }
 
 private:
 #if defined(STM32F4xx) || defined(STM32H7xx)

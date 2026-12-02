@@ -127,6 +127,11 @@ namespace copter
             return true;
         }
 
+        // Точка дома (для наземной станции, 162); без дома — нули.
+        double homeLatitude() const { return homeSet ? homeLat : 0.0; }
+        double homeLongitude() const { return homeSet ? homeLon : 0.0; }
+        float homeAltitudeM() const { return homeSet ? homeAlt : 0.0f; }
+
         // Высота над домом по GPS, м.
         float altitudeAboveHomeM() const { return homeSet ? last.altitudeM - homeAlt : 0.0f; }
 

@@ -36,6 +36,7 @@
 #include "copter/GhstTelemetry.h"
 #include "copter/CrsfTelemetry.h"
 #include "copter/RxTelemetry.h"
+#include "copter/MavlinkLink.h"
 #include "copter/Declination.h"
 #include "copter/DynamicIdle.h"
 #include "copter/DisplayPort.h"
@@ -64,6 +65,7 @@
 #include "copter/EscPassthrough.h"
 #include <algorithm>
 #include <deque>
+#include <set>
 
 using namespace copter;
 
@@ -4742,9 +4744,9 @@ void test_cli_serial_ports_like_betaflight()
     TEST_ASSERT_EQUAL_FLOAT(1, p.value(PARAM_SERIAL_GPS_UART));
     TEST_ASSERT_EQUAL_FLOAT(0, p.value(PARAM_SERIAL_VTX_UART));
 
-    // чужие биты (FrSky HUB 4, MAVLink 512) — пропущены, своё применено; USB — только MSP
-    cli.execute("serial 1 580 115200 57600 0 115200");
-    TEST_ASSERT_TRUE(has(port.take(), "# serial UART2: функций 0x204 у нас нет"));
+    // чужие биты (FrSky HUB 4, HoTT 8) — пропущены, своё применено; USB — только MSP
+    cli.execute("serial 1 76 115200 57600 0 115200");
+    TEST_ASSERT_TRUE(has(port.take(), "# serial UART2: функций 0xc у нас нет"));
     TEST_ASSERT_EQUAL_FLOAT(2, p.value(PARAM_SERIAL_RX_UART));
     cli.execute("serial 20 5 115200 57600 0 115200");
     out = port.take();
@@ -13867,6 +13869,385 @@ void test_return_budget_flight_log_and_stats()
     TEST_ASSERT_FALSE(has(screen(13), "MIN RTH"));
 }
 
+// ---------- 162: MAVLink для коптера ----------
+
+namespace
+{
+    // Все кадры, что отдаст next() за время [from, to] шагом 10 мс (по 2 за шаг).
+    struct MavCapture
+    {
+        std::vector<Mavlink::Message> msgs;
+        Mavlink::Parser parser;
+
+        void pump(MavlinkLink& link, const MavlinkData& d, const CopterParams& p, uint32_t from, uint32_t to,
+                  size_t room = 1024)
+        {
+            uint8_t frame[MavlinkLink::MAX_FRAME];
+            for (uint32_t t = from; t <= to; t += 10)
+            {
+                for (int i = 0; i < 2; ++i)
+                {
+                    const size_t n = link.next(d, p, t, frame, room);
+                    if (!n) break;
+                    for (size_t k = 0; k < n; ++k)
+                        if (parser.feed(frame[k])) msgs.push_back(parser.message());
+                }
+            }
+        }
+
+        int count(uint32_t id) const
+        {
+            int n = 0;
+            for (const auto& m : msgs) n += m.msgid == id;
+            return n;
+        }
+
+        const Mavlink::Message* last(uint32_t id) const
+        {
+            for (auto it = msgs.rbegin(); it != msgs.rend(); ++it)
+                if (it->msgid == id) return &*it;
+            return nullptr;
+        }
+
+        bool text(const char* s) const
+        {
+            for (const auto& m : msgs)
+            {
+                if (m.msgid != Mavlink::Msg::STATUSTEXT) continue;
+                char t[51];
+                m.chars(1, 50, t);
+                if (strstr(t, s)) return true;
+            }
+            return false;
+        }
+    };
+
+    // Кадр «от станции» (sysid 255) в link.
+    void mavSend(MavlinkLink& link, uint32_t msgid, const Mavlink::Payload& p, uint32_t now = 0)
+    {
+        Mavlink::Encoder gcs(255, 190);
+        uint8_t frame[Mavlink::MAX_FRAME];
+        const size_t n = gcs.encode(frame, msgid, p);
+        for (size_t i = 0; i < n; ++i) link.feed(frame[i], now);
+    }
+
+    MavlinkData mavQuad()
+    {
+        MavlinkData d;
+        d.motorCount = 4;
+        d.imuOk = true;
+        d.flight = TlmFlight::ANGLE;
+        d.rollDeg = 10.0f;
+        d.pitchDeg = -5.0f;
+        d.yawDeg = 270.0f;
+        d.rates[2] = 90.0f;
+        d.volts = 16.4f;
+        d.amps = 12.5f;
+        d.mahDrawn = 321.0f;
+        d.percentLeft = 77.0f;
+        d.hasCurrent = true;
+        d.battery = BatteryState::OK;
+        d.rcCount = 8;
+        for (uint8_t i = 0; i < 8; ++i) d.rc[i] = 1500;
+        d.linkOk = true;
+        d.rssiPercent = 100;
+        d.motor[0] = 0.5f;
+        return d;
+    }
+}
+
+void test_mavlink_copter_streams()
+{
+    CopterParams p;
+    MavlinkLink link;
+    MavlinkData d = mavQuad();
+    link.reset(0);
+    MavCapture c;
+    c.pump(link, d, p, 0, 2000);
+
+    // приветствие, затем потоки примерно своей частотой
+    TEST_ASSERT_TRUE(c.text("OpenPlane copter online"));
+    TEST_ASSERT_INT_WITHIN(1, 3, c.count(Mavlink::Msg::HEARTBEAT));
+    TEST_ASSERT_INT_WITHIN(2, 20, c.count(Mavlink::Msg::ATTITUDE));
+    TEST_ASSERT_INT_WITHIN(1, 10, c.count(Mavlink::Msg::VFR_HUD));
+    TEST_ASSERT_GREATER_OR_EQUAL(2, c.count(Mavlink::Msg::BATTERY_STATUS));
+    TEST_ASSERT_GREATER_OR_EQUAL(4, c.count(Mavlink::Msg::RC_CHANNELS));
+    // без GPS и дома — ни координат, ни дома
+    TEST_ASSERT_EQUAL(0, c.count(Mavlink::Msg::GLOBAL_POSITION_INT));
+    TEST_ASSERT_EQUAL(0, c.count(Mavlink::Msg::GPS_RAW_INT));
+    TEST_ASSERT_EQUAL(0, c.count(Mavlink::Msg::HOME_POSITION));
+    TEST_ASSERT_EQUAL(3, link.heartbeatsSent());
+
+    // HEARTBEAT: квадро ArduPilot, ANGLE — STABILIZE, без ARM — STANDBY
+    const Mavlink::Message* hb = c.last(Mavlink::Msg::HEARTBEAT);
+    TEST_ASSERT_NOT_NULL(hb);
+    TEST_ASSERT_EQUAL_UINT32(mavlink::STABILIZE, hb->u32(0));
+    TEST_ASSERT_EQUAL_UINT8(2, hb->u8(4));    // QUADROTOR
+    TEST_ASSERT_EQUAL_UINT8(3, hb->u8(5));    // ARDUPILOTMEGA
+    TEST_ASSERT_EQUAL_UINT8(1 | 64 | 16, hb->u8(6));
+    TEST_ASSERT_EQUAL_UINT8(3, hb->u8(7));
+
+    // ATTITUDE: радианы, рысканье −180…180
+    const Mavlink::Message* at = c.last(Mavlink::Msg::ATTITUDE);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 10.0f * 0.0174533f, at->f32(4));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -5.0f * 0.0174533f, at->f32(8));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -90.0f * 0.0174533f, at->f32(12));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 90.0f * 0.0174533f, at->f32(24));
+
+    // SYS_STATUS: напряжение, ток, остаток
+    const Mavlink::Message* ss = c.last(Mavlink::Msg::SYS_STATUS);
+    TEST_ASSERT_EQUAL_UINT16(16400, ss->u16(14));
+    TEST_ASSERT_EQUAL_INT16(1250, ss->i16(16));
+    TEST_ASSERT_EQUAL_INT8(77, static_cast<int8_t>(ss->u8(30)));
+    TEST_ASSERT_TRUE(ss->u32(8) & 0x10000);   // приёмник исправен
+    // BATTERY_STATUS: мА·ч
+    TEST_ASSERT_EQUAL_INT32(321, static_cast<int32_t>(c.last(Mavlink::Msg::BATTERY_STATUS)->u32(0)));
+    // SERVO_OUTPUT_RAW: мотор 1 — 1500 мкс, лишние — 0
+    const Mavlink::Message* so = c.last(Mavlink::Msg::SERVO_OUTPUT_RAW);
+    TEST_ASSERT_EQUAL_UINT16(1500, so->u16(4));
+    TEST_ASSERT_EQUAL_UINT16(1000, so->u16(6));
+    TEST_ASSERT_EQUAL_UINT16(0, so->u16(12));
+    // RC_CHANNELS: 8 каналов, сила 254
+    const Mavlink::Message* rc = c.last(Mavlink::Msg::RC_CHANNELS);
+    TEST_ASSERT_EQUAL_UINT16(1500, rc->u16(4));
+    TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, rc->u16(4 + 2 * 8));
+    TEST_ASSERT_EQUAL_UINT8(8, rc->u8(40));
+    TEST_ASSERT_EQUAL_UINT8(254, rc->u8(41));
+
+    // GPS и дом: координаты, высота от старта, дом
+    d.gps = d.gpsFix = d.gpsPresent = true;
+    d.latitude = 55.751244;
+    d.longitude = 37.618423;
+    d.altitudeM = 150.0f;
+    d.heightM = 12.5f;
+    d.satellites = 14;
+    d.homeSet = true;
+    d.homeLatitude = 55.75;
+    d.homeLongitude = 37.61;
+    d.homeAltitudeM = 140.0f;
+    d.armed = true;
+    d.flight = TlmFlight::RESCUE;
+    d.motorCount = 6;
+    MavCapture g;
+    g.pump(link, d, p, 2010, 7100);
+    const Mavlink::Message* gp = g.last(Mavlink::Msg::GLOBAL_POSITION_INT);
+    TEST_ASSERT_NOT_NULL(gp);
+    TEST_ASSERT_EQUAL_INT32(557512440, static_cast<int32_t>(gp->u32(4)));
+    TEST_ASSERT_EQUAL_INT32(12500, static_cast<int32_t>(gp->u32(16)));
+    TEST_ASSERT_EQUAL_UINT8(3, g.last(Mavlink::Msg::GPS_RAW_INT)->u8(28));
+    TEST_ASSERT_EQUAL_UINT8(14, g.last(Mavlink::Msg::GPS_RAW_INT)->u8(29));
+    const Mavlink::Message* home = g.last(Mavlink::Msg::HOME_POSITION);
+    TEST_ASSERT_NOT_NULL(home);
+    TEST_ASSERT_EQUAL_INT32(557500000, static_cast<int32_t>(home->u32(0)));
+    // возврат — RTL, AUTO + ARMED, CRITICAL; шесть моторов — гекса
+    hb = g.last(Mavlink::Msg::HEARTBEAT);
+    TEST_ASSERT_EQUAL_UINT32(mavlink::RTL, hb->u32(0));
+    TEST_ASSERT_EQUAL_UINT8(13, hb->u8(4));
+    TEST_ASSERT_EQUAL_UINT8(1 | 4 | 16 | 64 | 128, hb->u8(6));
+    TEST_ASSERT_EQUAL_UINT8(5, hb->u8(7));
+
+    // режимы ArduCopter
+    TEST_ASSERT_EQUAL_UINT32(mavlink::ACRO, mavlink::customMode(TlmFlight::ACRO));
+    TEST_ASSERT_EQUAL_UINT32(mavlink::ALT_HOLD, mavlink::customMode(TlmFlight::ALT_HOLD));
+    TEST_ASSERT_EQUAL_UINT32(mavlink::POSHOLD, mavlink::customMode(TlmFlight::POS_HOLD));
+    TEST_ASSERT_EQUAL_UINT32(mavlink::LAND, mavlink::customMode(TlmFlight::FAILSAFE));
+    TEST_ASSERT_EQUAL_UINT32(mavlink::ACRO, mavlink::customMode(TlmFlight::TURTLE));
+}
+
+void test_mavlink_copter_room_and_commands()
+{
+    CopterParams p;
+    MavlinkLink link;
+    const MavlinkData d = mavQuad();
+    link.reset(0);
+    // нет места в UART — кадра нет, номер кадра не потерян
+    uint8_t frame[MavlinkLink::MAX_FRAME];
+    TEST_ASSERT_EQUAL(0, link.next(d, p, 0, frame, 20));
+    const size_t n = link.next(d, p, 0, frame, 1024);
+    TEST_ASSERT_GREATER_THAN(0, n);
+    TEST_ASSERT_EQUAL_UINT8(0, frame[4]);   // первый кадр — номер 0
+    MavCapture skip;
+    skip.pump(link, d, p, 0, 100);
+
+    // станция: HEARTBEAT GCS — связь есть 3 с
+    Mavlink::Payload hb;
+    hb.u32(0).u8(6).u8(8).u8(0).u8(0).u8(3);
+    mavSend(link, Mavlink::Msg::HEARTBEAT, hb, 1000);
+    TEST_ASSERT_TRUE(link.gcsConnected(2000));
+    TEST_ASSERT_FALSE(link.gcsConnected(4500));
+
+    // ARM со станции — DENIED и строка
+    Mavlink::Payload arm;
+    arm.f32(1).f32(0).f32(0).f32(0).f32(0).f32(0).f32(0).u16(mavlink::CMD_COMPONENT_ARM_DISARM).u8(1).u8(1).u8(0);
+    mavSend(link, Mavlink::Msg::COMMAND_LONG, arm);
+    MavCapture c;
+    c.pump(link, d, p, 200, 220);
+    const Mavlink::Message* ack = c.last(Mavlink::Msg::COMMAND_ACK);
+    TEST_ASSERT_NOT_NULL(ack);
+    TEST_ASSERT_EQUAL_UINT16(mavlink::CMD_COMPONENT_ARM_DISARM, ack->u16(0));
+    TEST_ASSERT_EQUAL_UINT8(mavlink::RESULT_DENIED, ack->u8(2));
+    TEST_ASSERT_EQUAL_UINT8(255, ack->u8(8));
+    TEST_ASSERT_TRUE(c.text("only from the transmitter"));
+
+    // смена режима — тоже нет; REQUEST_MESSAGE HOME — принят (дома нет — кадр не придёт)
+    Mavlink::Payload mode;
+    mode.f32(1).f32(mavlink::POSHOLD).f32(0).f32(0).f32(0).f32(0).f32(0).u16(mavlink::CMD_DO_SET_MODE).u8(1).u8(1).u8(0);
+    mavSend(link, Mavlink::Msg::COMMAND_LONG, mode);
+    MavCapture m;
+    m.pump(link, d, p, 300, 300);
+    TEST_ASSERT_EQUAL_UINT8(mavlink::RESULT_DENIED, m.last(Mavlink::Msg::COMMAND_ACK)->u8(2));
+    Mavlink::Payload req;
+    req.f32(Mavlink::Msg::BATTERY_STATUS).f32(0).f32(0).f32(0).f32(0).f32(0).f32(0)
+        .u16(mavlink::CMD_REQUEST_MESSAGE).u8(1).u8(1).u8(0);
+    mavSend(link, Mavlink::Msg::COMMAND_LONG, req, 400);
+    MavCapture r;
+    r.pump(link, d, p, 400, 420);
+    TEST_ASSERT_EQUAL_UINT8(mavlink::RESULT_ACCEPTED, r.last(Mavlink::Msg::COMMAND_ACK)->u8(2));
+    TEST_ASSERT_EQUAL(1, r.count(Mavlink::Msg::BATTERY_STATUS));
+    // чужой системе — не отвечаем
+    Mavlink::Payload other;
+    other.f32(1).f32(0).f32(0).f32(0).f32(0).f32(0).f32(0).u16(mavlink::CMD_COMPONENT_ARM_DISARM).u8(7).u8(1).u8(0);
+    mavSend(link, Mavlink::Msg::COMMAND_LONG, other);
+    MavCapture o;
+    o.pump(link, d, p, 500, 500);
+    TEST_ASSERT_EQUAL(0, o.count(Mavlink::Msg::COMMAND_ACK));
+
+    // миссии: «0 точек»
+    Mavlink::Payload ml;
+    ml.u8(1).u8(1).u8(0);
+    mavSend(link, Mavlink::Msg::MISSION_REQUEST_LIST, ml);
+    MavCapture mc;
+    mc.pump(link, d, p, 600, 600);
+    TEST_ASSERT_NOT_NULL(mc.last(Mavlink::Msg::MISSION_COUNT));
+    TEST_ASSERT_EQUAL_UINT16(0, mc.last(Mavlink::Msg::MISSION_COUNT)->u16(0));
+}
+
+void test_mavlink_copter_params_read_only()
+{
+    CopterParams p;
+    MavlinkLink link;
+    const MavlinkData d = mavQuad();
+    link.reset(0);
+    MavCapture warm;
+    warm.pump(link, d, p, 0, 50);
+
+    // видны настройки с именем до 16 символов, без строк
+    const uint16_t count = mavlink::visibleParamCount();
+    TEST_ASSERT_GREATER_THAN(100, count);
+    TEST_ASSERT_LESS_THAN(PARAM_COUNT, count);
+    TEST_ASSERT_TRUE(mavlink::paramVisible(PARAM_P_ROLL));
+    TEST_ASSERT_FALSE(mavlink::paramVisible(PARAM_SERIAL_RCDEVICE_UART));   // 20 символов
+    TEST_ASSERT_EQUAL(PARAM_P_ROLL, mavlink::paramAt(static_cast<uint16_t>(mavlink::paramIndexOf(PARAM_P_ROLL))));
+
+    // список целиком — между потоками
+    Mavlink::Payload list;
+    list.u8(1).u8(1);
+    mavSend(link, Mavlink::Msg::PARAM_REQUEST_LIST, list);
+    MavCapture c;
+    c.pump(link, d, p, 100, 100 + 10 * count + 2000);
+    TEST_ASSERT_FALSE(link.paramListActive());
+    TEST_ASSERT_EQUAL(count, c.count(Mavlink::Msg::PARAM_VALUE));
+    // потоки при этом не остановились
+    TEST_ASSERT_GREATER_THAN(10, c.count(Mavlink::Msg::ATTITUDE));
+    std::set<uint16_t> seen;
+    for (const auto& m : c.msgs)
+    {
+        if (m.msgid != Mavlink::Msg::PARAM_VALUE) continue;
+        TEST_ASSERT_EQUAL_UINT16(count, m.u16(4));
+        seen.insert(m.u16(6));
+    }
+    TEST_ASSERT_EQUAL(count, seen.size());
+
+    // чтение по имени: p_roll
+    Mavlink::Payload read;
+    read.i16(-1).u8(1).u8(1).chars("p_roll", 16);
+    mavSend(link, Mavlink::Msg::PARAM_REQUEST_READ, read);
+    MavCapture r;
+    r.pump(link, d, p, 9000, 9000);
+    const Mavlink::Message* pv = r.last(Mavlink::Msg::PARAM_VALUE);
+    TEST_ASSERT_NOT_NULL(pv);
+    char name[17];
+    pv->chars(8, 16, name);
+    TEST_ASSERT_EQUAL_STRING("p_roll", name);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, p.value(PARAM_P_ROLL), pv->f32(0));
+
+    // запись — отвергается: ответ прежним значением и строка
+    const float before = p.value(PARAM_P_ROLL);
+    Mavlink::Payload set;
+    set.f32(before + 20).u8(1).u8(1).chars("p_roll", 16).u8(9);
+    mavSend(link, Mavlink::Msg::PARAM_SET, set);
+    MavCapture s;
+    s.pump(link, d, p, 9100, 9120);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, before, s.last(Mavlink::Msg::PARAM_VALUE)->f32(0));
+    TEST_ASSERT_TRUE(s.text("read-only"));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, before, p.value(PARAM_P_ROLL));
+}
+
+void test_mavlink_copter_events_and_port()
+{
+    CopterParams p;
+    MavlinkLink link;
+    MavlinkData d = mavQuad();
+    link.reset(0);
+    link.observe(d);   // первый снимок — без событий
+    MavCapture c0;
+    c0.pump(link, d, p, 0, 50);
+    TEST_ASSERT_FALSE(c0.text("ARMED"));
+
+    d.armed = true;
+    link.observe(d);
+    d.flight = TlmFlight::ALT_HOLD;
+    link.observe(d);
+    d.linkOk = false;
+    d.flight = TlmFlight::RESCUE;
+    link.observe(d);
+    MavCapture c;
+    c.pump(link, d, p, 60, 200);
+    TEST_ASSERT_TRUE(c.text("ARMED"));
+    TEST_ASSERT_TRUE(c.text("Mode ALT HOLD"));
+    TEST_ASSERT_TRUE(c.text("RC link lost"));
+    TEST_ASSERT_TRUE(c.text("GPS Rescue"));
+
+    d.linkOk = true;
+    d.flight = TlmFlight::ANGLE;
+    d.battery = BatteryState::WARNING;
+    d.returnVerdict = ReturnVerdict::TURN;
+    link.observe(d);
+    MavCapture b;
+    b.pump(link, d, p, 300, 400);
+    d.battery = BatteryState::CRITICAL;
+    link.observe(d);
+    b.pump(link, d, p, 410, 500);
+    TEST_ASSERT_TRUE(b.text("RC link restored"));
+    TEST_ASSERT_TRUE(b.text("Battery low"));
+    TEST_ASSERT_TRUE(b.text("RTH NOW"));
+    TEST_ASSERT_TRUE(b.text("Battery critical"));
+    // батарея CRIT — датчик «неисправен» в SYS_STATUS
+    MavCapture ss;
+    ss.pump(link, d, p, 1500, 1600);
+    TEST_ASSERT_FALSE(ss.last(Mavlink::Msg::SYS_STATUS)->u32(8) & 0x2000000);
+
+    // скорость: 57600 по умолчанию, вне списка — тоже
+    TEST_ASSERT_EQUAL_UINT32(57600, mavlink::baud(p.value(PARAM_MAVLINK_BAUD)));
+    TEST_ASSERT_EQUAL_UINT32(115200, mavlink::baud(4));
+    TEST_ASSERT_EQUAL_UINT32(57600, mavlink::baud(42));
+
+    // serial: бит 512 — MAVLink, как FUNCTION_TELEMETRY_MAVLINK у BF
+    char err[96];
+    BoardUarts uarts;
+    for (uint8_t n = 1; n <= 6; ++n) uarts.rx[n] = uarts.tx[n] = true;
+    PortMap m;
+    SerialLineResult r;
+    TEST_ASSERT_TRUE(parseSerialLine("3 512 115200 57600 0 115200", uarts, m, r, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_UINT8(4, m[PortRole::MAVLINK]);
+    TEST_ASSERT_EQUAL_UINT32(0, r.ignored);
+    TEST_ASSERT_EQUAL_UINT32(SerialFunction::TELEMETRY_MAVLINK, m.functions(4, 0));
+    TEST_ASSERT_EQUAL(PARAM_SERIAL_MAVLINK_UART, portParam(PortRole::MAVLINK));
+    // без TX станция не получит ответа
+    uarts.tx[5] = false;
+    TEST_ASSERT_FALSE(parseSerialLine("4 512", uarts, m, r, err, sizeof(err)));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -14151,5 +14532,9 @@ int main()
     RUN_TEST(test_return_budget_voltage_sag);
     RUN_TEST(test_return_budget_osd_crsf_params);
     RUN_TEST(test_return_budget_flight_log_and_stats);
+    RUN_TEST(test_mavlink_copter_streams);
+    RUN_TEST(test_mavlink_copter_room_and_commands);
+    RUN_TEST(test_mavlink_copter_params_read_only);
+    RUN_TEST(test_mavlink_copter_events_and_port);
     return UNITY_END();
 }

@@ -409,6 +409,7 @@ namespace copter
         PARAM_TLM_INVERTED,
         PARAM_ESC_SENSOR_HALFDUPLEX,      // 092: copter/EscSensor.h
         PARAM_ESC_SENSOR_CURRENT_OFFSET,
+        PARAM_MAVLINK_BAUD,            // 162: copter/MavlinkLink.h
         PARAM_BLACKBOX_DEVICE,
         PARAM_BLACKBOX_MODE,
         PARAM_BLACKBOX_SAMPLE_RATE,
@@ -645,6 +646,7 @@ namespace copter
         PARAM_SERIAL_VTX_UART,
         PARAM_SERIAL_TLM_UART,
         PARAM_SERIAL_RCDEVICE_UART,   // 156: сразу за TLM — portParam() считает от RX
+        PARAM_SERIAL_MAVLINK_UART,    // 162: copter/MavlinkLink.h
         // 155: LED-лента (copter/LedStrip.h)
         PARAM_LEDSTRIP_PROFILE,
         PARAM_LEDSTRIP_RACE_COLOR,
@@ -695,6 +697,8 @@ namespace copter
         static const char* const LED_ORDERS[] = { "GRB", "RGB", "GRBW" };          // как led::ColorOrder
         static const char* const CAM_MODES[] = { "HARDWARE_PWM", "SOFTWARE_PWM", "DAC" };   // как cam::PwmMode
         static const char* const TLM_PROTOCOLS[] = { "SMARTPORT", "IBUS" };   // как TlmProtocol
+        // как mavlink::BAUDS (copter/MavlinkLink.h)
+        static const char* const MAVLINK_BAUDS[] = { "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600" };
         // порядок — как EscProtocol (имена — как motor_pwm_protocol в BF)
         static const char* const ESC_PROTOCOLS[] = { "PWM", "ONESHOT125", "ONESHOT42", "MULTISHOT",
                                                     "DSHOT150", "DSHOT300", "DSHOT600" };
@@ -1143,6 +1147,8 @@ namespace copter
               "ON — провод телеметрии регуляторов на ножку TX порта serial_esc_uart (полудуплекс), OFF — на RX" },
             { "esc_sensor_current_offset", kInt, kMaster, ParamGroup::PORTS, 0, 16000, 0, kTable, "мА", nullptr, 0,
               "добавка к общему току по телеметрии регуляторов: камера, VTX и плата, которых регуляторы не видят" },
+            { "mavlink_baud", kEnum, kMaster, ParamGroup::PORTS, 0, 7, 3, kTable, "бод", MAVLINK_BAUDS, 8,
+              "скорость UART MAVLink: SiK-модем — 57600 (как его SERIAL_SPEED), Bluetooth HC-05 — 9600/38400/115200, ESP8266/ESP32-мост — 115200 и выше" },
             { "blackbox_device", kEnum, kMaster, kGroupBlackbox, 0, 3, 2, kTable, "", BLACKBOX_DEVICES, 4,
               "куда писать чёрный ящик: SPIFLASH — флеш платы (F405), SDCARD — файл BLACKBOX.BIN на карте (H743), NONE — не писать" },
             { "blackbox_mode", kEnum, kMaster, kGroupBlackbox, 0, 2, 0, kTable, "", BLACKBOX_MODES, 3,
@@ -1613,6 +1619,8 @@ namespace copter
               "UART телеметрии в пульт по SmartPort или iBUS (tlm_protocol): один провод на ножку TX, 0 — нет" },
             { "serial_rcdevice_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
               "UART камеры RunCam (протокол RunCam Device, 115200; RX и TX): кнопки и меню камеры с пульта, 0 — нет" },
+            { "serial_mavlink_uart", kInt, kMaster, ParamGroup::PORTS, 0, 8, 0, kTable, "UART", nullptr, 0,
+              "UART MAVLink (RX и TX): наземная станция QGroundControl / Mission Planner через радиомодем SiK, Bluetooth или Wi-Fi-мост; скорость — mavlink_baud, 0 — нет" },
             { "ledstrip_profile", kEnum, kMaster, ParamGroup::LED, 0, 2, 2, kTable, "", LED_PROFILES, 3,
               "лента: RACE — один цвет, BEACON — маяк, STATUS — каждый светодиод по строке led" },
             { "ledstrip_race_color", kInt, kMaster, ParamGroup::LED, 0, 15, 3, kTable, "", nullptr, 0,

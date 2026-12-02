@@ -34,8 +34,9 @@ namespace copter
         VTX,
         TELEMETRY,   // 119: SmartPort или iBUS (tlm_protocol), один провод — TX
         RCDEVICE,    // 156: камера RunCam (протокол RunCam Device)
+        MAVLINK,     // 162: наземная станция (copter/MavlinkLink.h)
     };
-    constexpr uint8_t PORT_ROLES = 7;
+    constexpr uint8_t PORT_ROLES = 8;
     constexpr uint8_t MAX_UARTS = 8;        // UART1…UART8
     constexpr uint8_t SERIAL_VCP_ID = 20;   // USB в `serial` BF
 
@@ -45,6 +46,7 @@ namespace copter
         constexpr uint32_t GPS = 1u << 1;
         constexpr uint32_t TELEMETRY_SMARTPORT = 1u << 5;
         constexpr uint32_t RX_SERIAL = 1u << 6;
+        constexpr uint32_t TELEMETRY_MAVLINK = 1u << 9;
         constexpr uint32_t ESC_SENSOR = 1u << 10;
         constexpr uint32_t VTX_SMARTAUDIO = 1u << 11;
         constexpr uint32_t TELEMETRY_IBUS = 1u << 12;
@@ -81,6 +83,7 @@ namespace copter
             { "телеметрия в пульт (SmartPort/iBUS)", SerialFunction::TELEMETRY_SMARTPORT,
               SerialFunction::TELEMETRY_SMARTPORT | SerialFunction::TELEMETRY_IBUS, false, true },
             { "камера RunCam", SerialFunction::RCDEVICE, SerialFunction::RCDEVICE, true, true },
+            { "MAVLink (наземная станция)", SerialFunction::TELEMETRY_MAVLINK, SerialFunction::TELEMETRY_MAVLINK, true, true },
         };
         const uint8_t i = static_cast<uint8_t>(r);
         return table[i < PORT_ROLES ? i : 0];
