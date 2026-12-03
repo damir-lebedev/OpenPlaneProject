@@ -121,4 +121,5 @@ pyserial есть только в `~/.platformio/penv/Scripts/python.exe`. Кл�
 - Fusion через MCP пробовали — плохо; работать файлами.
 - Готовые скрипты (нос под vase mode, нарезка Orca CLI, масса из G-code) — `~/tools/cad-scripts/` (README там).
   Пользователю выдавать **3MF-проект Orca** с настройками (голый STL он режет своим профилем — неверно).
-  Статус и план — `airframe/step/ЗАДАЧА.md`; нос готов (claude-out/nose), не трогать.
+  Статус и план — `airframe/step/ЗАДАЧА.md`; нос под сопло 0.8 — claude-out/nose8 (прежний nose/ не трогать).
+  Непроверенные печатью 3MF — копией в `test-vase/` в корне репо (коммитить и пушить можно, это не airframe/).
