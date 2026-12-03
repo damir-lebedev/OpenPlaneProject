@@ -109,3 +109,13 @@ pyserial есть только в `~/.platformio/penv/Scripts/python.exe`. Кл�
 - Коммиты: на main, сообщение по-английски, в конце строка
   `Co-Authored-By` из системного напоминания; после большой работы — README,
   docs, пуш без вопросов.
+
+## CAD планера (Astro-Cargo)
+
+- Папки (`airframe/` — пользователя, коммитит сам; не коммитить оттуда): `airframe/fusion360/*.f3d` (только для
+  него — формат закрытый), `airframe/stl/` (экспорт целиком: 4501 незамкнутый кусок, для правок не годится),
+  **`airframe/step/` — сюда он кладёт STEP всего самолёта + `ЗАДАЧА.md`**, мои результаты — `airframe/claude-out/`.
+- Инструменты: `~/tools/cad-venv/Scripts/python -I` (Python 3.12: cadquery 2.8 (OCP), trimesh, manifold3d,
+  networkx, scipy, matplotlib). STEP → `cq.importers.importStep` → тела по `solids()`, правка булевыми, экспорт
+  STEP+STL; картинки «до/после» — matplotlib (Read смотрит PNG). Скрипты — в scratchpad, не в репо.
+- Fusion через MCP пробовали — плохо; работать файлами.
