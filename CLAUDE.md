@@ -119,3 +119,6 @@ pyserial есть только в `~/.platformio/penv/Scripts/python.exe`. Кл�
   networkx, scipy, matplotlib). STEP → `cq.importers.importStep` → тела по `solids()`, правка булевыми, экспорт
   STEP+STL; картинки «до/после» — matplotlib (Read смотрит PNG). Скрипты — в scratchpad, не в репо.
 - Fusion через MCP пробовали — плохо; работать файлами.
+- Готовые скрипты (нос под vase mode, нарезка Orca CLI, масса из G-code) — `~/tools/cad-scripts/` (README там).
+  Пользователю выдавать **3MF-проект Orca** с настройками (голый STL он режет своим профилем — неверно).
+  Статус и план — `airframe/step/ЗАДАЧА.md`; нос готов (claude-out/nose), не трогать.
