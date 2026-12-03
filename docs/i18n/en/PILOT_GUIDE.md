@@ -115,6 +115,7 @@ The servos are powered **not from the board** but from the ESC's BEC (or from a 
 - **First flash:** hold the BOOT button and plug in USB — the board is in DFU mode (Windows needs the WinUSB driver, as for the DevEBox); then `pio run -e matek-h743 -t upload` or the "Flash" button in OpenPlane Studio. After that the `D` key in the console reboots the board into the bootloader by itself.
 - **The black box** writes to the microSD card in the board's slot. The battery is measured through the board's divider (×11), the current sensor as its output voltage (40 A per volt).
 - S2 and S9–S12 are free. Servos are powered by the board's BEC (the Vx rail) or the ESC's BEC — as in Matek's manual; the grounds of all sources are common.
+- **OSD in the video** — the AT7456E chip on the board; camera and video transmitter go to the board's video pads, per the Matek diagram. On screen: mode (MANU, STAB, CRUZ, RTH…), horizon with side scales, throttle, GPS speed, vario, altitude, home arrow and distance, battery and mAh, flight time; in the centre — the main warning (FS RTH / FS GLIDE on link loss, STALL, RXLOSS, LOW BATTERY, DISARMED); after landing — flight statistics for a minute. Settings: `OSD_HORIZON`, `OSD_ALT_ALARM_M`, `OSD_CAP_ALARM_MAH` (Config.h / OpenPlane Studio).
 
 ### esp32-s3 (N16R8) — the former main board, verified on the bench
 

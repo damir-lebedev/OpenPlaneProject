@@ -1397,6 +1397,13 @@ namespace Config
     enum class BattCritAction : uint8_t { NONE, RTH, LAND };
     constexpr BattCritAction BATT_CRIT_ACTION = BattCritAction::RTH;  // @needs(gps)
 
+    // OSD в видео (чип AT7456E на плате — Matek H743; telemetry/PlaneOsd.h):
+    // горизонт со шкалами, высота мигает выше OSD_ALT_ALARM_M, израсходованные
+    // мА·ч — больше OSD_CAP_ALARM_MAH (0 — не мигать).
+    constexpr bool OSD_HORIZON = true;
+    constexpr uint16_t OSD_ALT_ALARM_M = 0;  // @unit(м) @range(0, 1000)
+    constexpr uint16_t OSD_CAP_ALARM_MAH = 0;  // @unit(мА·ч) @range(0, 30000)
+
     // Огни/фара на выходе LIGHT (Config::PIN_LIGHT, control/LightController.h).
     // OFF — не горят, ON — постоянно, DIM — постоянно вполсилы (LIGHT_DIM_PCT),
     // STROBE — авиационный строб (двойная вспышка раз в секунду), STATUS —

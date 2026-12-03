@@ -115,6 +115,7 @@ Die Servos werden **nicht über das Board** versorgt, sondern über das BEC des 
 - **Erste Firmware:** BOOT-Taste halten und USB einstecken – das Board ist im DFU-Modus (Windows braucht den WinUSB-Treiber wie für das DevEBox); dann `pio run -e matek-h743 -t upload` oder die Schaltfläche „Flashen“ in OpenPlane Studio. Danach startet die Taste `D` in der Konsole das Board selbst in den Bootloader neu.
 - **Die Blackbox** schreibt auf die microSD-Karte im Slot des Boards. Der Akku wird über den Teiler des Boards (×11) gemessen, der Stromsensor als seine Ausgangsspannung (40 A pro Volt).
 - S2 und S9–S12 sind frei. Die Servos versorgt das BEC des Boards (Schiene Vx) oder das BEC des Reglers – wie in der Anleitung von Matek; die Massen aller Quellen sind verbunden.
+- **OSD im Videobild** — AT7456E-Chip auf der Platine; Kamera und Videosender an die Video-Pads der Platine, laut Matek-Schaltplan. Auf dem Schirm: Modus (MANU, STAB, CRUZ, RTH…), Horizont mit Seitenskalen, Gas, GPS-Geschwindigkeit, Variometer, Höhe, Heimpfeil und -entfernung, Akku und mAh, Flugzeit; in der Mitte die wichtigste Warnung (FS RTH / FS GLIDE bei Verbindungsverlust, STALL, RXLOSS, LOW BATTERY, DISARMED); nach der Landung eine Minute lang die Flugstatistik. Einstellungen: `OSD_HORIZON`, `OSD_ALT_ALARM_M`, `OSD_CAP_ALARM_MAH` (Config.h / OpenPlane Studio).
 
 ### esp32-s3 (N16R8) – früheres Hauptboard, auf dem Prüfstand geprüft
 

@@ -18,7 +18,9 @@
 //       storage (1) — запись настроек во флеш: стирание сектора
 //                длится секунды, полётная задача его вытесняет;
 //       bbox    (2) — чёрный ящик: снимки полётного цикла пишутся на
-//                SD-карту (SDMMC1) блоками по 512 байт.
+//                SD-карту (SDMMC1) блоками по 512 байт;
+//       osd     (1) — OSD в видео 20 раз в секунду, если на плате есть
+//                чип AT7456E (Matek H743; telemetry/PlaneOsd.h).
 //
 // На железе проверена голая плата DevEBox H743 (без датчиков и серв):
 // загрузка, консоль по USB, SD-карта и чёрный ящик. Датчики, ШИМ на серво
@@ -44,11 +46,13 @@
 #include "control/FlightController.h"
 #include "control/FlightOutputs.h"
 #include "control/ThrottleManager.h"
+#include "hal/Max7456.h"
 #include "hal/Rtos.h"
 #include "hal/SdFileRegion.h"
 #include "hal/stm32/Stm32Board.h"
 #include "hal/stm32/Stm32FlashStorage.h"
 #include "hal/stm32/Stm32SdCard.h"
+#include "hal/stm32/Stm32SpiBus.h"
 #include "rc/RcReceiver.h"
 #include "sensors/SensorInterface.h"
 #include "sensors/SensorSelection.h"
@@ -61,6 +65,7 @@
 #include "telemetry/LoopStats.h"
 #include "telemetry/MavlinkTelemetry.h"
 #include "telemetry/OledDisplay.h"
+#include "telemetry/PlaneOsd.h"
 #include "telemetry/CameraStream.h"
 #if SENSOR_CAMERA == SENSOR_CAMERA_OV5640
 #include "hal/stm32/Stm32Camera.h"
@@ -160,6 +165,16 @@ BatteryMonitor battery({Config::BLACKBOX_VBAT_DIVIDER, Config::BATT_VOLT_TRIM, C
                         Config::BATT_WARN_CELL_V, Config::BATT_CRIT_CELL_V});
 MavlinkTelemetry mavlink(*board.telemetryUart(), flightController, &autopilot, &loopStats);
 OledDisplay oledDisplay(flightController, &autopilot, loopStats);
+
+// OSD в видео: чип AT7456E/MAX7456 на своей шине SPI (Matek H743 — SPI2,
+// Config::BOARD_OSD_*); у DevEBox чипа нет — задача не запускается.
+SPIClass osdSpi;
+Stm32SpiBus osdBus(osdSpi, static_cast<pin_size_t>(Config::BOARD_OSD_SCK < 0 ? 0 : Config::BOARD_OSD_SCK),
+                   static_cast<pin_size_t>(Config::BOARD_OSD_MISO < 0 ? 0 : Config::BOARD_OSD_MISO),
+                   static_cast<pin_size_t>(Config::BOARD_OSD_MOSI < 0 ? 0 : Config::BOARD_OSD_MOSI));
+Max7456 osdChip(osdBus, Config::BOARD_OSD_CS);
+copter::OsdScreen osdScreen;
+PlaneOsd planeOsd(flightController, &autopilot);
 
 // ------------------------------------------------------------
 // Камера OV5640 (SENSOR_CAMERA, разъём DCMI DevEBox): своя задача снимает
@@ -415,6 +430,33 @@ static void flightTask(void*)
     }
 }
 
+// Задача OSD: 20 раз в секунду — экран, в чип только изменившиеся символы;
+// раз в секунду — не сменилась ли камера (PAL/NTSC, подключили позже).
+static void osdTask(void*)
+{
+    uint32_t lastCheckMs = 0;
+    for (;;)
+    {
+        osdScreen.setRows(osdChip.rows());
+        planeOsd.compose(osdScreen, millis());
+        osdChip.flush(osdScreen, 60);
+        if (millis() - lastCheckMs >= 1000)
+        {
+            lastCheckMs = millis();
+            osdChip.check();
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+
+static void setupOsd()
+{
+    if (Config::BOARD_OSD_CS < 0) return;
+    osdBus.begin();
+    Serial.print("OSD: ");
+    Serial.println(!osdChip.begin() ? "чип не отвечает" : osdChip.isPal() ? "AT7456E/MAX7456, PAL" : "AT7456E/MAX7456, NTSC");
+}
+
 static void storageTask(void*)
 {
     for (;;)
@@ -464,6 +506,7 @@ void setup()
     flightController.begin();    // приёмник пульта
     mavlink.begin();             // радиомодем
     oledDisplay.begin(OledDisplay::findBus(board));
+    setupOsd();
     setupBlackBox();             // последним: задача записи начинает готовить место
 
     Serial.println();
@@ -494,6 +537,7 @@ void setup()
     // Стек в байтах; полётной задаче — с запасом под printf лога.
     Rtos::startTask(flightTask, "flight", 16384, nullptr, Rtos::PRIORITY_FLIGHT);
     Rtos::startTask(storageTask, "storage", 2048, nullptr, Rtos::PRIORITY_BACKGROUND);
+    if (osdChip.isPresent()) Rtos::startTask(osdTask, "osd", 3072, nullptr, Rtos::PRIORITY_BACKGROUND);
 #if SENSOR_CAMERA == SENSOR_CAMERA_OV5640
     Rtos::startTask(cameraTask, "camera", 2048, nullptr, Rtos::PRIORITY_BACKGROUND);
 #endif

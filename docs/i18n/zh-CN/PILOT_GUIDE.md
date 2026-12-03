@@ -115,6 +115,7 @@
 - **第一次烧录：**按住 BOOT 键插上 USB——飞控进入 DFU 模式（Windows 需要 WinUSB 驱动，和 DevEBox 一样）；然后执行 `pio run -e matek-h743 -t upload`，或点击 OpenPlane Studio 的「烧录」按钮。之后在控制台按 `D` 键，飞控会自己重启进入引导程序。
 - **黑匣子**写入飞控卡槽中的 microSD 卡。电池电压经板上分压器（×11）测量，电流传感器记录其输出电压（每伏 40 A）。
 - S2 和 S9–S12 空闲。舵机由飞控的 BEC（Vx 电源轨）或电调的 BEC 供电——按 Matek 的说明书；所有电源共地。
+- **视频 OSD** — 板载 AT7456E 芯片；摄像头和图传按 Matek 接线图接到板上的视频焊盘。屏幕显示：模式（MANU、STAB、CRUZ、RTH…）、带侧边刻度的地平线、油门、GPS 速度、升降速度、高度、回家箭头和距离、电池与 mAh、飞行时间；中央是最重要的警告（失去链路时 FS RTH / FS GLIDE、STALL、RXLOSS、LOW BATTERY、DISARMED）；降落后显示一分钟飞行统计。设置： `OSD_HORIZON`, `OSD_ALT_ALARM_M`, `OSD_CAP_ALARM_MAH` (Config.h / OpenPlane Studio).
 
 ### esp32-s3 (N16R8)——之前的主力板，已在台架上验证
 

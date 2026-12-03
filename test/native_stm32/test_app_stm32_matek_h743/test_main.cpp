@@ -3,7 +3,8 @@
 // BOARD_MATEK_H743): датчики на плате — ICM-42688-P (SPI1, CS PC15) и
 // DPS310 (I2C2, 0x76); компас QMC6309 — на внешнем разъёме I2C1
 // (PB7/PB6), отдельной шине; приёмник на USART6 (PC7), GPS — USART2
-// (PD6), MAVLink — UART7 (PE7/PE8), мотор — S1 (PB0).
+// (PD6), MAVLink — UART7 (PE7/PE8), мотор — S1 (PB0), OSD AT7456E — SPI2
+// (CS PB12): режим, газ, предупреждения в видео.
 //
 // Плату поставили в самолёт стрелкой к хвосту. Пока установка IMU не
 // откалибрована, ARM со стабилизацией запрещён (в MANUAL — можно); три
@@ -33,6 +34,40 @@ namespace
     chips::Qmc6309 magChip;
     uint32_t lastGpsMs = 0;
 
+    // AT7456E: регистры по SPI, память экрана 30 × 16 — DMAH/DMAL адрес, DMDI символ, DMM бит 2 — стереть.
+    struct OsdChipEmulator
+    {
+        fake::SpiRegisterMapDevice spi;
+        uint8_t screen[30 * 16] = {};
+        uint16_t address = 0;
+
+        void attach(SPIClass& bus, uint8_t csPin)
+        {
+            spi.onRegisterWrite = [this](uint8_t reg, uint8_t v) {
+                if (reg == 0x04 && (v & 0x04)) memset(screen, 0, sizeof(screen));
+                if (reg == 0x05) address = static_cast<uint16_t>((v & 1) << 8 | (address & 0xFF));
+                if (reg == 0x06) address = static_cast<uint16_t>((address & 0x100) | v);
+                if (reg == 0x07 && address < sizeof(screen)) screen[address] = v;
+            };
+            bus.attach(csPin, &spi);
+        }
+
+        std::string row(uint8_t r) const
+        {
+            std::string text;
+            for (uint8_t c = 0; c < 30; ++c) text += static_cast<char>(screen[r * 30 + c] ? screen[r * 30 + c] : ' ');
+            return text;
+        }
+
+        std::string all() const
+        {
+            std::string text;
+            for (uint8_t r = 0; r < 16; ++r) text += row(r) + "\n";
+            return text;
+        }
+    };
+    OsdChipEmulator osdChipEmu;
+
     HardwareSerial& port(uint32_t rxPin)
     {
         HardwareSerial* p = fake::uartByRx(rxPin);
@@ -51,6 +86,7 @@ namespace
         TEST_ASSERT_NOT_NULL(external);
         magChip.attach(*external, 0x7C);
         magChip.install();
+        osdChipEmu.attach(osdSpi, static_cast<uint8_t>(PB12));
     }
 
     void syncChips()
@@ -109,6 +145,69 @@ void test_boot_finds_sensors_on_board_and_compass_on_external_bus()
     // Плата на 8 МГц кварца — такты в src/stm32/clock_matek.cpp, здесь
     // их нет; а вот проверка установки IMU — есть.
     TEST_ASSERT_TRUE(contains(imuSensor.getPreflightProblem(), "установка не откалибрована"));
+}
+
+void test_osd_chip_found_and_task_started()
+{
+    TEST_ASSERT_TRUE(osdChip.isPresent());
+    TEST_ASSERT_TRUE(osdChip.isPal());   // камеры нет — PAL, как у большинства камер
+    TEST_ASSERT_NOT_NULL_MESSAGE(fake::findTask("osd"), "задача OSD не запущена");
+    TEST_ASSERT_EQUAL(PB13, osdSpi.stm32Pins[0]);
+    TEST_ASSERT_EQUAL(PB15, osdSpi.stm32Pins[2]);
+}
+
+// Экран целиком в чип: flush() пишет не больше 60 символов за проход;
+// между проходами OSD — такты полёта (rc == nullptr — пульт молчит).
+static void drawOsd(const RcChannels* rc)
+{
+    for (int i = 0; i < 12; ++i)
+    {
+        for (uint32_t k = 0; k < 50 / Config::LOOP_PERIOD_MS; ++k)
+        {
+            if (rc) tick(*rc);
+            else
+            {
+                syncChips();
+                fake::runTask(*fake::findTask("flight"), 1);
+            }
+        }
+        fake::runTask(*fake::findTask("osd"), 1);
+    }
+}
+
+void test_osd_shows_mode_warning_and_throttle_in_video()
+{
+    RcChannels rc;   // MANUAL, без ARM
+    rc.set(Channels::SWC, 1000);
+    fly(rc, 0.3);
+    drawOsd(&rc);
+    std::string screen = osdChipEmu.all();
+    TEST_ASSERT_TRUE_MESSAGE(contains(osdChipEmu.row(0), "MANU"), screen.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(contains(osdChipEmu.row(9), "DISARMED"), screen.c_str());
+
+    rc.set(Channels::ARM, 2000);
+    fly(rc, 0.3);
+    rc.set(Channels::THROTTLE, 1500);
+    fly(rc, 0.5);
+    TEST_ASSERT_TRUE(flightController.isArmed());
+    drawOsd(&rc);
+    screen = osdChipEmu.all();
+    TEST_ASSERT_FALSE_MESSAGE(contains(screen, "DISARMED"), screen.c_str());
+    // газ — значок и проценты в строке 2
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(copter::osdsym::THROTTLE, static_cast<uint8_t>(osdChipEmu.row(2)[1]), screen.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(contains(osdChipEmu.row(2), "50"), screen.c_str());
+
+    // связь пропала в воздухе: !FS! и что делает самолёт
+    drawOsd(nullptr);
+    drawOsd(nullptr);
+    screen = osdChipEmu.all();
+    TEST_ASSERT_TRUE_MESSAGE(contains(osdChipEmu.row(0), "!FS!"), screen.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(contains(screen, "FS GLIDE") || contains(screen, "FS RTH"), screen.c_str());
+
+    rc = RcChannels();
+    rc.set(Channels::SWC, 1000);
+    fly(rc, 1.0);
+    takeSerial();
 }
 
 void test_app_scan_shows_the_external_bus_separately()
@@ -192,6 +291,8 @@ int main()
     wireUpBoard();
     UNITY_BEGIN();
     RUN_TEST(test_boot_finds_sensors_on_board_and_compass_on_external_bus);
+    RUN_TEST(test_osd_chip_found_and_task_started);
+    RUN_TEST(test_osd_shows_mode_warning_and_throttle_in_video);
     RUN_TEST(test_app_scan_shows_the_external_bus_separately);
     RUN_TEST(test_stabilized_arm_waits_for_mount_calibration_manual_does_not);
     RUN_TEST(test_three_poses_fix_the_axes_and_allow_arm);

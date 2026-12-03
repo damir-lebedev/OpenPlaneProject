@@ -115,6 +115,7 @@ Servona drivs **inte från kortet** utan från ESC:ns BEC (eller från en separa
 - **Första flashningen:** håll in BOOT-knappen och sätt i USB – kortet är i DFU-läge (Windows behöver WinUSB-drivrutinen, som för DevEBox); sedan `pio run -e matek-h743 -t upload` eller knappen ”Flasha” i OpenPlane Studio. Därefter startar tangenten `D` i konsolen om kortet i bootloadern av sig självt.
 - **Svarta lådan** skriver till microSD-kortet i kortets plats. Batteriet mäts via kortets delare (×11), strömsensorn som spänningen på dess utgång (40 A per volt).
 - S2 och S9–S12 är lediga. Servona matas från kortets BEC (skenan Vx) eller fartreglagets BEC – som i Mateks handbok; jord från alla källor är gemensam.
+- **OSD i videobilden** — AT7456E-kretsen på kortet; kamera och videosändare till kortets videopaddar, enligt Mateks schema. På skärmen: läge (MANU, STAB, CRUZ, RTH…), horisont med sidoskalor, gas, GPS-fart, variometer, höjd, hempil och avstånd hem, batteri och mAh, flygtid; i mitten den viktigaste varningen (FS RTH / FS GLIDE vid förlorad länk, STALL, RXLOSS, LOW BATTERY, DISARMED); efter landning flygstatistik i en minut. Inställningar: `OSD_HORIZON`, `OSD_ALT_ALARM_M`, `OSD_CAP_ALARM_MAH` (Config.h / OpenPlane Studio).
 
 ### esp32-s3 (N16R8) – det tidigare huvudkortet, verifierat på bänken
 

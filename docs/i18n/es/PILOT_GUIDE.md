@@ -115,6 +115,7 @@ Los servos se alimentan **no desde la placa**, sino desde el BEC del variador (o
 - **Primer flasheo:** mantén pulsado el botón BOOT y conecta el USB: la placa entra en modo DFU (Windows necesita el controlador WinUSB, como para la DevEBox); luego `pio run -e matek-h743 -t upload` o el botón «Flashear» de OpenPlane Studio. Después, la tecla `D` en la consola reinicia la placa en el cargador de arranque por sí sola.
 - **La caja negra** escribe en la tarjeta microSD de la ranura de la placa. La batería se mide con el divisor de la placa (×11) y el sensor de corriente, por la tensión de su salida (40 A por voltio).
 - S2 y S9–S12 quedan libres. Los servos se alimentan del BEC de la placa (la línea Vx) o del BEC del variador, como indica el manual de Matek; las masas de todas las fuentes van unidas.
+- **OSD en el vídeo** — chip AT7456E en la placa; cámara y transmisor de vídeo a los pads de vídeo de la placa, según el esquema de Matek. En pantalla: modo (MANU, STAB, CRUZ, RTH…), horizonte con escalas laterales, gas, velocidad GPS, variómetro, altitud, flecha y distancia a casa, batería y mAh, tiempo de vuelo; en el centro, el aviso principal (FS RTH / FS GLIDE al perder el enlace, STALL, RXLOSS, LOW BATTERY, DISARMED); tras aterrizar, un minuto de estadísticas del vuelo. Ajustes: `OSD_HORIZON`, `OSD_ALT_ALARM_M`, `OSD_CAP_ALARM_MAH` (Config.h / OpenPlane Studio).
 
 ### esp32-s3 (N16R8): la antigua placa principal, comprobada en el banco
 

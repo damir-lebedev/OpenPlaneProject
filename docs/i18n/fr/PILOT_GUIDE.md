@@ -115,6 +115,7 @@ Les servos sont alimentés **non pas par la carte**, mais par le BEC du variateu
 - **Premier flashage :** maintenez le bouton BOOT et branchez l’USB — la carte passe en mode DFU (Windows a besoin du pilote WinUSB, comme pour la DevEBox) ; puis `pio run -e matek-h743 -t upload` ou le bouton « Flasher » d’OpenPlane Studio. Ensuite, la touche `D` dans la console redémarre d’elle-même la carte dans le bootloader.
 - **La boîte noire** écrit sur la carte microSD de l’emplacement de la carte. La batterie est mesurée par le diviseur de la carte (×11), le capteur de courant par la tension de sa sortie (40 A par volt).
 - S2 et S9–S12 sont libres. Les servos sont alimentés par le BEC de la carte (le rail Vx) ou par le BEC du contrôleur moteur — comme dans le manuel de Matek ; les masses de toutes les sources sont communes.
+- **OSD dans la vidéo** — puce AT7456E sur la carte ; caméra et émetteur vidéo sur les pads vidéo de la carte, selon le schéma Matek. À l'écran : mode (MANU, STAB, CRUZ, RTH…), horizon avec échelles latérales, gaz, vitesse GPS, variomètre, altitude, flèche et distance du point de départ, batterie et mAh, temps de vol ; au centre, l'alerte principale (FS RTH / FS GLIDE en cas de perte de liaison, STALL, RXLOSS, LOW BATTERY, DISARMED) ; après l'atterrissage, les statistiques du vol pendant une minute. Réglages : `OSD_HORIZON`, `OSD_ALT_ALARM_M`, `OSD_CAP_ALARM_MAH` (Config.h / OpenPlane Studio).
 
 ### esp32-s3 (N16R8) — l’ancienne carte principale, vérifiée sur le banc
 

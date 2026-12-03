@@ -364,6 +364,7 @@ namespace copter
         // запас до возврата (copter/ReturnBudget.h): 0 — неизвестно, 1 — OK, 2 — пора, 3 — ветер не пустит
         uint8_t rthVerdict = 0;
         int32_t rthReserveS = 0;
+        const char* craftWarning = nullptr;                 // своё предупреждение борта — первым (самолёт: FS RTH, STALL…)
         const char* adjustName = nullptr;                   // подстройка в полёте (copter/Adjustments.h) — 2 с после
         int adjustValue = 0;
     };
@@ -519,6 +520,7 @@ namespace copter
 
         static const char* warningText(const OsdData& d, const OsdLayout& l)
         {
+            if (d.craftWarning) return d.craftWarning;
             if (d.rescueAbort) return "RESCUE FAIL";
             if (d.rescueBlind) return "BLIND RTH";
             if (l.warn(OSD_WARN_FAIL_SAFE) && d.failsafe) return "FAILSAFE";

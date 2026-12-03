@@ -115,6 +115,7 @@
 - **最初の書き込み：** BOOT ボタンを押したまま USB を挿すと DFU モードになります（Windows では DevEBox と同じく WinUSB ドライバーが必要）。その後 `pio run -e matek-h743 -t upload`、または OpenPlane Studio の「書き込み」ボタン。以降はコンソールの `D` キーでボードが自分でブートローダーに再起動します。
 - **ブラックボックス**はボードのスロットの microSD カードに書き込みます。バッテリーはボードの分圧器（×11）で、電流センサーはその出力電圧（1 V あたり 40 A）で測ります。
 - S2 と S9–S12 は空いています。サーボの電源はボードの BEC（Vx レール）または ESC の BEC から（Matek のマニュアルどおり）。すべての電源のグラウンドは共通です。
+- **映像へのOSD** — ボード上のAT7456Eチップ。カメラと映像送信機はMatekの配線図どおりボードの映像パッドへ。表示：モード（MANU、STAB、CRUZ、RTH…）、サイドスケール付き水平線、スロットル、GPS速度、昇降計、高度、ホームの矢印と距離、バッテリーとmAh、飛行時間。中央に最重要の警告（リンク喪失時の FS RTH / FS GLIDE、STALL、RXLOSS、LOW BATTERY、DISARMED）、着陸後は1分間フライト統計。設定： `OSD_HORIZON`, `OSD_ALT_ALARM_M`, `OSD_CAP_ALARM_MAH` (Config.h / OpenPlane Studio).
 
 ### esp32-s3 (N16R8)：以前のメインボード、テストベンチで検証済み
 

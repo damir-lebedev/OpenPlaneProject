@@ -115,6 +115,7 @@
 - **첫 펌웨어:** BOOT 버튼을 누른 채 USB를 꽂으면 보드가 DFU 모드가 됩니다(Windows에는 DevEBox와 마찬가지로 WinUSB 드라이버가 필요합니다). 그다음 `pio run -e matek-h743 -t upload` 또는 OpenPlane Studio의 "펌웨어 쓰기" 버튼. 이후로는 콘솔의 `D` 키가 보드를 스스로 부트로더로 재시작합니다.
 - **블랙박스**는 보드 슬롯의 microSD 카드에 기록합니다. 배터리는 보드의 분압기(×11)로, 전류 센서는 출력 전압(1 V당 40 A)으로 잽니다.
 - S2와 S9–S12는 비어 있습니다. 서보 전원은 보드의 BEC(Vx 레일)나 ESC의 BEC에서 받습니다(Matek 설명서대로). 모든 전원의 접지는 공통입니다.
+- **영상 OSD** — 보드의 AT7456E 칩; 카메라와 영상 송신기는 Matek 배선도대로 보드의 영상 패드에 연결. 화면: 모드(MANU, STAB, CRUZ, RTH…), 측면 눈금이 있는 수평선, 스로틀, GPS 속도, 승강계, 고도, 홈 방향 화살표와 거리, 배터리와 mAh, 비행 시간; 가운데에는 가장 중요한 경고(링크 상실 시 FS RTH / FS GLIDE, STALL, RXLOSS, LOW BATTERY, DISARMED); 착륙 후 1분간 비행 통계. 설정: `OSD_HORIZON`, `OSD_ALT_ALARM_M`, `OSD_CAP_ALARM_MAH` (Config.h / OpenPlane Studio).
 
 ### esp32-s3 (N16R8): 이전 주력 보드, 테스트 벤치에서 검증됨
 
