@@ -26,3 +26,6 @@ __pycache__/
 *.kicad_prl
 *-backups/
 fp-info-cache
+
+# Справочные видео/картинки для CAD (airframe/step/ref) — не в репо
+airframe/step/ref/
