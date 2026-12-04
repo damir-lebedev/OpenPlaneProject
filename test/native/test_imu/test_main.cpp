@@ -715,7 +715,7 @@ void test_attitude_starts_from_accelerometer_and_fuses_gyro()
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 15.0f, banked.getRoll());
 
     // Гироскоп: 100 °/с крена 0.1 с при неподвижном акселерометре —
-    // угол растёт, но фильтр тянет к акселерометру.
+    // угол растёт, фильтр в манёвре к акселерометру тянет слабо.
     AttitudeEstimator fused;
     uint32_t t = 1000;
     fused.update(0, 0, 1, 0, 0, 0, t);
@@ -726,7 +726,111 @@ void test_attitude_starts_from_accelerometer_and_fuses_gyro()
     }
     TEST_ASSERT_GREATER_THAN_FLOAT(2.0f, fused.getRoll());
     TEST_ASSERT_LESS_THAN_FLOAT(10.0f, fused.getRoll());
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 3.0f, fused.getYaw());   // чистый интеграл: 30 °/с · 0.1 с
+    // Курс: 30 °/с рысканья в осях самолёта при крене до ~10° — чуть меньше 3°.
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.98f, fused.getYaw());
+}
+
+namespace
+{
+    // Правильный вираж: крен φ, скорость V. Гироскоп (оси самолёта):
+    // q = ψ̇·sinφ, r = ψ̇·cosφ; акселерометр — только по оси Z, 1/cosφ g.
+    struct Turn
+    {
+        float bankDeg, speed, yawRateDps;
+        float q() const { return yawRateDps * sinf(bankDeg * static_cast<float>(DEG_TO_RAD)); }
+        float r() const { return yawRateDps * cosf(bankDeg * static_cast<float>(DEG_TO_RAD)); }
+        float az() const { return 1.0f / cosf(bankDeg * static_cast<float>(DEG_TO_RAD)); }
+    };
+
+    Turn coordinatedTurn(float bankDeg, float speed)
+    {
+        const float rate = 9.80665f * tanf(bankDeg * static_cast<float>(DEG_TO_RAD)) / speed;
+        return { bankDeg, speed, rate * static_cast<float>(RAD_TO_DEG) };
+    }
+
+    // Самолёт уже в крене (старт фильтра), затем seconds секунд виража.
+    AttitudeEstimator flyTurn(const Turn& turn, bool tellSpeed, float seconds)
+    {
+        AttitudeEstimator est;
+        const float b = turn.bankDeg * static_cast<float>(DEG_TO_RAD);
+        uint32_t t = 1000;
+        est.update(0, sinf(b), cosf(b), 0, 0, 0, t);
+        if (tellSpeed) est.setForwardSpeed(turn.speed);
+        const int steps = static_cast<int>(seconds / 0.002f);
+        for (int i = 0; i < steps; ++i)
+        {
+            t += 2000;
+            est.update(0, 0, turn.az(), 0, turn.q(), turn.r(), t);
+        }
+        return est;
+    }
+}
+
+// P75a: в установившемся вираже голый акселерометр видит "ровно". Со
+// скоростью фильтр вычитает центростремительное и держит настоящий крен,
+// тангаж не уплывает (скорости гироскопа — в осях самолёта), курс идёт
+// со скоростью виража.
+void test_attitude_holds_bank_in_coordinated_turn()
+{
+    for (float bank : { 20.0f, 30.0f, 45.0f, 60.0f })
+    {
+        const Turn turn = coordinatedTurn(bank, 15.0f);
+        const AttitudeEstimator est = flyTurn(turn, true, 20.0f);
+        char info[64];
+        snprintf(info, sizeof(info), "bank %.0f roll %.1f pitch %.1f", bank, est.getRoll(), est.getPitch());
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(1.0f, bank, est.getRoll(), info);
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(1.0f, 0.0f, est.getPitch(), info);
+        // Курс: ψ̇·20 с, по модулю 360.
+        float expectYaw = fmodf(turn.yawRateDps * 20.0f + 180.0f, 360.0f) - 180.0f;
+        float dy = est.getYaw() - expectYaw;
+        if (dy > 180) dy -= 360;
+        if (dy < -180) dy += 360;
+        TEST_ASSERT_FLOAT_WITHIN_MESSAGE(2.0f, 0.0f, dy, info);
+    }
+
+    // Без скорости вираж 30° за 20 с теряет больше 5° — поэтому автопилот
+    // и передаёт скорость.
+    const AttitudeEstimator blind = flyTurn(coordinatedTurn(30.0f, 15.0f), false, 20.0f);
+    TEST_ASSERT_LESS_THAN_FLOAT(25.0f, blind.getRoll());
+}
+
+// Опора по акселерометру при перегрузке выключается: рывок 2 g в
+// неподвижном самолёте не наклоняет горизонт.
+void test_attitude_ignores_accelerometer_far_from_1g()
+{
+    AttitudeEstimator est;
+    uint32_t t = 1000;
+    est.update(0, 0, 1, 0, 0, 0, t);
+    for (int i = 0; i < 500; ++i)
+    {
+        t += 2000;
+        est.update(1.0f, 1.0f, 1.5f, 0, 0, 0, t);   // |a| ≈ 2.06 g
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, est.getRoll());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, est.getPitch());
+}
+
+// Петля: гироскоп ведёт вектор и через вертикаль — тангаж 90° и обратно,
+// крен на спине — 180°.
+void test_attitude_follows_gyro_through_vertical()
+{
+    AttitudeEstimator est;
+    uint32_t t = 1000;
+    est.update(0, 0, 1, 0, 0, 0, t);
+    est.setAccelCorrection(false);
+    for (int i = 0; i < 1000; ++i)   // 90 °/с · 1 с
+    {
+        t += 1000;
+        est.update(0, 0, 1, 0, 90.0f, 0, t);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 90.0f, est.getPitch());
+    for (int i = 0; i < 1000; ++i)
+    {
+        t += 1000;
+        est.update(0, 0, 1, 0, 90.0f, 0, t);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 0.0f, est.getPitch());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 180.0f, fabsf(est.getRoll()));
 }
 
 void test_attitude_skips_bad_dt_and_wraps_yaw()
@@ -778,5 +882,8 @@ int main()
     RUN_TEST(test_orientation_describe_and_degenerate_inputs);
     RUN_TEST(test_attitude_starts_from_accelerometer_and_fuses_gyro);
     RUN_TEST(test_attitude_skips_bad_dt_and_wraps_yaw);
+    RUN_TEST(test_attitude_holds_bank_in_coordinated_turn);
+    RUN_TEST(test_attitude_ignores_accelerometer_far_from_1g);
+    RUN_TEST(test_attitude_follows_gyro_through_vertical);
     return UNITY_END();
 }

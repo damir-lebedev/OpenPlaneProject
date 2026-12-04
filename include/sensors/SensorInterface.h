@@ -201,6 +201,10 @@ public:
     // акселерометр принимает за задранный нос.
     virtual void setAccelCorrection(bool enabled) { (void)enabled; }
 
+    // Скорость вдоль оси самолёта, м/с (воздушная, иначе GPS; 0 — нет):
+    // фильтр горизонта вычитает центростремительное ускорение в развороте.
+    virtual void setForwardSpeed(float metersPerSecond) { (void)metersPerSecond; }
+
     // Уточнить ноль гироскопа: средняя угловая скорость неподвижного
     // самолёта (°/с, оси и знаки ImuData) — остаточное смещение.
     virtual void trimGyroBias(const float residualDps[3]) { (void)residualDps; }

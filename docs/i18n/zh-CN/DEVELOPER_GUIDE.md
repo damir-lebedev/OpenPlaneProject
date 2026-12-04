@@ -221,7 +221,7 @@ src/stm32/main.cpp  — STM32H743 固件（FreeRTOS 任务、MAVLink）
 | `SensorMounting.h` | 把芯片坐标轴旋转到飞机坐标轴（顺时针 0/90/180/270°）——用于电子罗盘，以及未做安装校准的 IMU |
 | `imu/ImuOrientation.h` | 用“芯片轴 → 飞机轴”矩阵描述 IMU 的安装：来自 `IMU_ROTATION_CW_DEG`，或来自三种姿态（水平、机头朝上、右翼朝下）并带校验；存于 NVS |
 | `imu/ImuSensorBase.h` | IMU 的通用部分：陀螺仪校准 + 飞行前检查（静止、1g、“上方”与安装方向一致）、安装校准（`calibrateOrientation()`）、量程、旋转、航空符号、总线错误 |
-| `imu/AttitudeEstimator.h` | 横滚/俯仰的互补滤波器，偏航积分 |
+| `imu/AttitudeEstimator.h` | 机体坐标系中的“向下”向量：陀螺仪旋转它，减去向心加速度 ω×V 的加速度计（速度由自动驾驶仪经 `setForwardSpeed` 提供）缓慢修正；航向——按横滚/俯仰积分 ψ̇ |
 | `imu/MPU6050_Sensor.h` | MPU6050/MPU6500（按 WHO_AM_I 识别芯片）：±2000°/s，±16g，DLPF 约 41 Hz，1 kHz。**已在试验台上验证** |
 | `imu/ICM42688_Sensor.h` | ICM-42688-P：±2000°/s，±16g，1 kHz，UI 滤波器 50 Hz。未在硬件上验证 |
 | `imu/LSM6DSV_Sensor.h` | LSM6DSV/16X/32X：±2000°/s，±16g，960 Hz，LPF1/LPF2；I2C 0x6A/0x6B 或 SPI。未在硬件上验证 |

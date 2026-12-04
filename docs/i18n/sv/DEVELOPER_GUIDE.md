@@ -232,7 +232,7 @@ Reglerna som håller arkitekturen ren:
 | `SensorMounting.h` | Rotation av kretsens axlar till flygplanets axlar (0/90/180/270° medurs) – för kompassen och för en IMU utan monteringskalibrering |
 | `imu/ImuOrientation.h` | IMU-montering som en matris ”kretsens axlar → flygplanets axlar”: från `IMU_ROTATION_CW_DEG` eller från tre positioner (plant, nosen upp, höger vinge ned) med rimlighetskontroll; lagras i NVS |
 | `imu/ImuSensorBase.h` | Gemensam IMU-kod: gyrokalibrering + kontroll före flygning (stillhet, 1g, ”upp” stämmer med monteringen), monteringskalibrering (`calibrateOrientation()`), skala, rotation, flygtekniska tecken, bussfel |
-| `imu/AttitudeEstimator.h` | Komplementärfilter för roll/tippning, girintegral |
+| `imu/AttitudeEstimator.h` | ”Ned”-vektor i flygplanets axlar: gyrot vrider den, accelerometern minus centripetal ω×V (fart via `setForwardSpeed` från autopiloten) korrigerar långsamt; kurs — integral av ψ̇ via roll/tippning |
 | `imu/MPU6050_Sensor.h` | MPU6050/MPU6500 (kretsen identifieras med WHO_AM_I): ±2000°/s, ±16g, DLPF ~41 Hz, 1 kHz. **På bänken** |
 | `imu/ICM42688_Sensor.h` | ICM-42688-P: ±2000°/s, ±16g, 1 kHz, UI-filter 50 Hz. Inte provad på hårdvara |
 | `imu/LSM6DSV_Sensor.h` | LSM6DSV/16X/32X: ±2000°/s, ±16g, 960 Hz, LPF1/LPF2; I2C 0x6A/0x6B eller SPI. Inte provad på hårdvara |

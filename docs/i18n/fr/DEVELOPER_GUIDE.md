@@ -221,7 +221,7 @@ Les règles qui gardent l’architecture propre :
 | `SensorMounting.h` | Rotation des axes de la puce vers les axes de l’avion (0/90/180/270° dans le sens horaire) — pour la boussole et pour une IMU sans calibration de montage |
 | `imu/ImuOrientation.h` | Montage de l’IMU sous forme de matrice « axes de la puce → axes de l’avion » : à partir de `IMU_ROTATION_CW_DEG` ou de trois poses (à plat, nez en haut, aile droite en bas) avec vérification ; sauvegardé dans la NVS |
 | `imu/ImuSensorBase.h` | Ce qui est commun aux IMU : calibration du gyroscope + vérification avant vol (immobilité, 1g, le « haut » correspond au montage), calibration du montage (`calibrateOrientation()`), échelle, rotation, signes aéronautiques, erreurs du bus |
-| `imu/AttitudeEstimator.h` | Filtre complémentaire de roulis/tangage, intégrale du lacet |
+| `imu/AttitudeEstimator.h` | Vecteur « bas » en axes avion : le gyro le fait tourner, l'accéléromètre moins la centripète ω×V (vitesse via `setForwardSpeed` du pilote automatique) le corrige lentement ; cap — intégrale de ψ̇ selon roulis/tangage |
 | `imu/MPU6050_Sensor.h` | MPU6050/MPU6500 (puce reconnue par WHO_AM_I) : ±2000°/s, ±16g, DLPF ~41 Hz, 1 kHz. **Sur le banc** |
 | `imu/ICM42688_Sensor.h` | ICM-42688-P : ±2000°/s, ±16g, 1 kHz, filtre UI de 50 Hz. Non testé sur le matériel |
 | `imu/LSM6DSV_Sensor.h` | LSM6DSV/16X/32X : ±2000°/s, ±16g, 960 Hz, LPF1/LPF2 ; I2C 0x6A/0x6B ou SPI. Non testé sur le matériel |

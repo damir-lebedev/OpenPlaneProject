@@ -221,7 +221,7 @@ src/stm32/main.cpp  — STM32H743 펌웨어(FreeRTOS 태스크, MAVLink)
 | `SensorMounting.h` | 칩의 축을 기체의 축으로 회전(시계 방향 0/90/180/270°) — 나침반용, 그리고 장착 보정이 없는 IMU용 |
 | `imu/ImuOrientation.h` | “칩 축 → 기체 축” 행렬로 나타낸 IMU 장착: `IMU_ROTATION_CW_DEG`에서, 또는 세 가지 자세(수평, 기수 위, 오른쪽 날개 아래)에서 검증과 함께 얻음. NVS에 저장 |
 | `imu/ImuSensorBase.h` | IMU의 공통 부분: 자이로 보정 + 비행 전 점검(정지 상태, 1g, “위쪽”이 장착과 일치), 장착 보정(`calibrateOrientation()`), 스케일, 회전, 항공 부호, 버스 오류 |
-| `imu/AttitudeEstimator.h` | 롤/피치 상보 필터, 요 적분 |
+| `imu/AttitudeEstimator.h` | 기체 축의 「아래」 벡터: 자이로가 회전시키고, 구심 가속도 ω×V를 뺀 가속도계(속도는 오토파일럿의 `setForwardSpeed`)가 천천히 보정; 방위 — 롤/피치를 쓴 ψ̇ 적분 |
 | `imu/MPU6050_Sensor.h` | MPU6050/MPU6500(칩은 WHO_AM_I로 구분): ±2000°/s, ±16g, DLPF 약 41 Hz, 1 kHz. **테스트 벤치에서 확인** |
 | `imu/ICM42688_Sensor.h` | ICM-42688-P: ±2000°/s, ±16g, 1 kHz, UI 필터 50 Hz. 실제 하드웨어에서는 확인하지 않음 |
 | `imu/LSM6DSV_Sensor.h` | LSM6DSV/16X/32X: ±2000°/s, ±16g, 960 Hz, LPF1/LPF2. I2C 0x6A/0x6B 또는 SPI. 실제 하드웨어에서는 확인하지 않음 |

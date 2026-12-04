@@ -280,14 +280,15 @@ void test_estimator_without_accelerometer_ignores_runway_acceleration()
     feed(s10, c10, 0.0f, 500);
     TEST_ASSERT_FLOAT_WITHIN(0.1f, 10.0f, estimator.getPitch());
 
-    // Разгон 0.6 g: с акселерометром нос "задирается" за доли секунды.
+    // Разгон 0.6 g: с акселерометром нос "задирается" (|a| ≈ 1.25 g —
+    // опора ослаблена, но не выключена).
     AttitudeEstimator withAccel = estimator;
     for (int i = 0; i < 250; ++i)
     {
         t += 2000;
         withAccel.update(s10 + 0.6f, 0.0f, c10, 0.0f, 0.0f, 0.0f, t);
     }
-    TEST_ASSERT_GREATER_THAN_FLOAT(30.0f, withAccel.getPitch());
+    TEST_ASSERT_GREATER_THAN_FLOAT(20.0f, withAccel.getPitch());
 
     // Без акселерометра — только гироскоп: тот же разгон угол не трогает,
     // а настоящий поворот (хвост поднимается) виден.

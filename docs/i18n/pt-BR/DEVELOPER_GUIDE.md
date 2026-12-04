@@ -221,7 +221,7 @@ As regras que mantêm a arquitetura limpa:
 | `SensorMounting.h` | Rotação dos eixos do chip para os eixos da aeronave (0/90/180/270° no sentido horário) — para a bússola e para uma IMU sem calibração de instalação |
 | `imu/ImuOrientation.h` | A instalação da IMU como matriz “eixos do chip → eixos da aeronave”: a partir de `IMU_ROTATION_CW_DEG` ou de três posições (nivelada, nariz para cima, asa direita para baixo) com verificação; guardada no NVS |
 | `imu/ImuSensorBase.h` | O que é comum às IMUs: calibração do giroscópio + verificação pré-voo (imobilidade, 1g, o “para cima” coincide com a instalação), calibração da instalação (`calibrateOrientation()`), escala, rotação, sinais aeronáuticos, erros do barramento |
-| `imu/AttitudeEstimator.h` | Filtro complementar de rolagem/arfagem, integral da guinada |
+| `imu/AttitudeEstimator.h` | Vetor «para baixo» nos eixos do avião: o giroscópio o gira, o acelerômetro menos a centrípeta ω×V (velocidade via `setForwardSpeed` do piloto automático) o corrige devagar; rumo — integral de ψ̇ pela rolagem/arfagem |
 | `imu/MPU6050_Sensor.h` | MPU6050/MPU6500 (o chip é identificado pelo WHO_AM_I): ±2000°/s, ±16g, DLPF ~41 Hz, 1 kHz. **Na bancada** |
 | `imu/ICM42688_Sensor.h` | ICM-42688-P: ±2000°/s, ±16g, 1 kHz, filtro UI de 50 Hz. Não testado no hardware |
 | `imu/LSM6DSV_Sensor.h` | LSM6DSV/16X/32X: ±2000°/s, ±16g, 960 Hz, LPF1/LPF2; I2C 0x6A/0x6B ou SPI. Não testado no hardware |

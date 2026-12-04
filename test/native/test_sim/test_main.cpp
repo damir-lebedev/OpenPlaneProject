@@ -131,6 +131,57 @@ void test_sim_rth_returns_and_circles_home()
     TEST_ASSERT_EQUAL(MODE_RTH, sim.autopilot.getMode());
 }
 
+// P75a: честный IMU (настоящий фильтр по удельной силе и гироскопу в осях
+// самолёта). В долгом круге и в RTH прошивка видит настоящий крен —
+// прежний фильтр через доли секунды считал вираж "ровным", и самолёт
+// уходил в спираль.
+void test_sim_realistic_imu_sees_bank_in_loiter_and_rth()
+{
+    Sim sim(TABLE, false, false, "loiter_real_imu");
+    sim.realisticImu = true;
+    startCruising(sim, 50, 15, 0);
+    sim.run(1.0);
+    const double cn = sim.plane.s.north, ce = sim.plane.s.east;
+    sim.autopilot.setMode(MODE_LOITER);
+    sim.run(10);
+    double worstRollErr = 0, maxBank = 0, minD = 1e9, maxD = 0, worstAlt = 0;
+    for (int i = 0; i < 300; ++i)   // 30 с в круге
+    {
+        sim.run(0.1);
+        worstRollErr = std::max(worstRollErr, fabs(sim.imu.data.roll - sim.rollDeg()));
+        maxBank = std::max(maxBank, fabs(sim.rollDeg()));
+        const double d = sim.distanceFrom(cn, ce);
+        minD = std::min(minD, d);
+        maxD = std::max(maxD, d);
+        worstAlt = std::max(worstAlt, fabs(sim.plane.s.height - 50));
+    }
+    char info[160];
+    snprintf(info, sizeof(info), "rollErr %.1f bank %.1f circle %.0f..%.0f alt %.1f",
+             worstRollErr, maxBank, minD, maxD, worstAlt);
+    TEST_ASSERT_GREATER_THAN_FLOAT_MESSAGE(10.0f, maxBank, info);   // круг — это вираж
+    TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(3.0f, worstRollErr, info);
+    TEST_ASSERT_GREATER_THAN_FLOAT_MESSAGE(40.0f, minD, info);
+    TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(65.0f, maxD, info);   // круг 50 м
+    TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(3.0f, worstAlt, info);
+
+    // Улетели и домой: разворот на 180° и круг над домом.
+    sim.autopilot.setMode(MODE_CRUISE);
+    sim.rc.set(Channels::SWC, SWITCH_DOWN);
+    sim.run(40);
+    sim.rc.set(Channels::SWD, SWITCH_DOWN);
+    worstRollErr = 0;
+    double lowest = 1e9;
+    for (int i = 0; i < 900; ++i)   // 90 с
+    {
+        sim.run(0.1);
+        worstRollErr = std::max(worstRollErr, fabs(sim.imu.data.roll - sim.rollDeg()));
+        lowest = std::min(lowest, sim.plane.s.height);
+    }
+    snprintf(info, sizeof(info), "rth rollErr %.1f home %.0f m lowest %.1f", worstRollErr, sim.distanceHome(), lowest);
+    TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(3.0f, worstRollErr, info);
+    TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(110.0f, sim.distanceHome(), info);
+    TEST_ASSERT_GREATER_THAN_FLOAT_MESSAGE(Config::RTH_ALTITUDE_M - 5, lowest, info);
+}
 
 void test_sim_failsafe_returns_home_or_glides()
 {
@@ -570,6 +621,7 @@ int main()
     RUN_TEST(test_sim_cruise_holds_course_and_altitude_in_crosswind);
     RUN_TEST(test_sim_loiter_holds_circle);
     RUN_TEST(test_sim_rth_returns_and_circles_home);
+    RUN_TEST(test_sim_realistic_imu_sees_bank_in_loiter_and_rth);
     RUN_TEST(test_sim_failsafe_returns_home_or_glides);
     RUN_TEST(test_sim_geofence_brings_plane_back);
     RUN_TEST(test_sim_auto_takeoff_from_runway);

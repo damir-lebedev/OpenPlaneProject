@@ -480,6 +480,7 @@ public:
     // Автовзлёт: опора горизонта и уточнения нуля гироскопа.
     bool accelCorrection = true;
     unsigned accelCorrectionChanges = 0;
+    float forwardSpeed = 0;
     unsigned gyroTrims = 0;
     float lastGyroTrim[3] = {};
 
@@ -520,6 +521,11 @@ public:
     {
         if (enabled != accelCorrection) accelCorrectionChanges++;
         accelCorrection = enabled;
+    }
+
+    void setForwardSpeed(float metersPerSecond) override
+    {
+        forwardSpeed = metersPerSecond;
     }
 
     void trimGyroBias(const float residualDps[3]) override

@@ -232,7 +232,7 @@ The rules that keep the architecture clean:
 | `SensorMounting.h` | Rotating the chip axes into the airframe axes (0/90/180/270° clockwise) — for the compass and for an IMU without mounting calibration |
 | `imu/ImuOrientation.h` | IMU mounting as a "chip axes → airframe axes" matrix: from `IMU_ROTATION_CW_DEG` or from three poses (level, nose up, right wing down) with a sanity check; stored in NVS |
 | `imu/ImuSensorBase.h` | Common IMU code: gyro calibration + preflight check (stillness, 1g, "up" matches the mounting), mounting calibration (`calibrateOrientation()`), scale, rotation, aviation signs, bus errors |
-| `imu/AttitudeEstimator.h` | Complementary filter for roll/pitch, yaw integral |
+| `imu/AttitudeEstimator.h` | "Down" vector in body axes: the gyro rotates it, the accelerometer minus centripetal ω×V (speed via `setForwardSpeed` from the autopilot) slowly corrects it; heading — integral of ψ̇ using roll/pitch |
 | `imu/MPU6050_Sensor.h` | MPU6050/MPU6500 (chip detected by WHO_AM_I): ±2000°/s, ±16g, DLPF ~41 Hz, 1 kHz. **On the bench** |
 | `imu/ICM42688_Sensor.h` | ICM-42688-P: ±2000°/s, ±16g, 1 kHz, UI filter 50 Hz. Not tested on hardware |
 | `imu/LSM6DSV_Sensor.h` | LSM6DSV/16X/32X: ±2000°/s, ±16g, 960 Hz, LPF1/LPF2; I2C 0x6A/0x6B or SPI. Not tested on hardware |

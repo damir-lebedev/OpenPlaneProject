@@ -276,7 +276,14 @@ private:
         {
             float f[3];
             specificForceBody(f);
+            // Гироскоп видит скорости в осях самолёта (p, q, r), а не
+            // производные углов: в вираже с креном и "тангаж", и "рысканье".
+            const double sf = sin(s.roll), cf = cos(s.roll), st = sin(s.pitch), ct = cos(s.pitch);
+            imu.data.gyroX = static_cast<float>((s.rollRate - s.yawRate * st) * 57.29578);
+            imu.data.gyroY = static_cast<float>((s.pitchRate * cf + s.yawRate * sf * ct) * 57.29578);
+            imu.data.gyroZ = static_cast<float>((-s.pitchRate * sf + s.yawRate * cf * ct) * 57.29578);
             estimator.setAccelCorrection(imu.accelCorrection);
+            estimator.setForwardSpeed(imu.forwardSpeed);
             estimator.update(f[0], f[1], f[2], imu.data.gyroX, imu.data.gyroY, imu.data.gyroZ, now);
             imu.data.roll = estimator.getRoll();
             imu.data.pitch = estimator.getPitch();

@@ -221,7 +221,7 @@ src/stm32/main.cpp  — STM32H743 のファームウェア（FreeRTOS のタス�
 | `SensorMounting.h` | チップの軸を機体の軸へ回転する（時計回りに 0/90/180/270°）。コンパス用、および取り付け校正をしていない IMU 用 |
 | `imu/ImuOrientation.h` | 「チップ軸 → 機体軸」の行列で表した IMU の取り付け：`IMU_ROTATION_CW_DEG` から、または 3 つの姿勢（水平、機首上げ、右翼下げ）から検証付きで求める。NVS に保存 |
 | `imu/ImuSensorBase.h` | IMU に共通の処理：ジャイロの校正＋飛行前チェック（静止、1g、「上」が取り付けと一致）、取り付け校正（`calibrateOrientation()`）、スケール、回転、航空機の符号、バスエラー |
-| `imu/AttitudeEstimator.h` | ロール／ピッチの相補フィルタ、ヨーの積分 |
+| `imu/AttitudeEstimator.h` | 機体軸の「下」ベクトル：ジャイロで回転させ、求心加速度 ω×V を引いた加速度計（速度はオートパイロットから `setForwardSpeed`）でゆっくり補正；方位はロール／ピッチを用いた ψ̇ の積分 |
 | `imu/MPU6050_Sensor.h` | MPU6050/MPU6500（チップは WHO_AM_I で判別）：±2000°/s、±16g、DLPF 約 41 Hz、1 kHz。**テストベンチで確認済み** |
 | `imu/ICM42688_Sensor.h` | ICM-42688-P：±2000°/s、±16g、1 kHz、UI フィルタ 50 Hz。実機では未確認 |
 | `imu/LSM6DSV_Sensor.h` | LSM6DSV/16X/32X：±2000°/s、±16g、960 Hz、LPF1/LPF2。I2C 0x6A/0x6B または SPI。実機では未確認 |

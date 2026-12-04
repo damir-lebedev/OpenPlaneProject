@@ -131,7 +131,9 @@ void test_stabilize_with_icm45686_and_airspeed()
     rc.set(Channels::ARM, 2000).set(Channels::SWC, 1500).set(Channels::THROTTLE, 1300);
     world.airspeedMs = 14;
     world.rollDeg = -25;   // левое крыло вниз
-    fly(rc, 1.0);
+    // Мир кладёт на крыло скачком, без вращения гироскопа: на скорости фильтр
+    // верит акселерометру медленно (τ = 2 с, AttitudeEstimator) — ждём.
+    fly(rc, 6.0);
     TEST_ASSERT_EQUAL(MODE_STABILIZE, autopilot.getMode());
     TEST_ASSERT_FLOAT_WITHIN(3.0f, -25.0f, imuSensor.getImuData().roll);
     TEST_ASSERT_GREATER_THAN_FLOAT(20.0f, autopilot.getRollCorrection());   // крен вправо

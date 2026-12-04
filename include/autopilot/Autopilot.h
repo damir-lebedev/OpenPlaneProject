@@ -522,6 +522,16 @@ private:
         else if (nav.gpsGood) speed = gps->groundSpeed;
         nav.speedMs = speed;
 
+        // Фильтру горизонта — только измеренная скорость (не типичная):
+        // по ней он вычитает центростремительное ускорение в развороте.
+        if (imuSensor)
+        {
+            float measured = 0;
+            if (airspeedReady()) measured = airspeedSensor->getAirspeedData().trueMs;
+            else if (nav.gpsGood) measured = gps->groundSpeed;
+            imuSensor->setForwardSpeed(measured);
+        }
+
         // Производная воздушной скорости — для вариометра полной энергии.
         if (airspeedReady() && dtS > 0)
         {

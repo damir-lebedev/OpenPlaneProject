@@ -371,6 +371,11 @@ public:
         estimator.setAccelCorrection(enabled);
     }
 
+    void setForwardSpeed(float metersPerSecond) override
+    {
+        estimator.setForwardSpeed(metersPerSecond);
+    }
+
     // residualDps — в осях и знаках ImuData: крен вокруг X как есть,
     // тангаж и рысканье — с обратным знаком (см. process()).
     void trimGyroBias(const float residualDps[3]) override

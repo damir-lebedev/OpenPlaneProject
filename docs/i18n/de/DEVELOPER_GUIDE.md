@@ -221,7 +221,7 @@ Die Regeln, die die Architektur sauber halten:
 | `SensorMounting.h` | Drehung der Chip-Achsen in die Flugzeugachsen (0/90/180/270° im Uhrzeigersinn) — für den Kompass und für eine IMU ohne Einbaukalibrierung |
 | `imu/ImuOrientation.h` | Einbau der IMU als Matrix „Chip-Achsen → Flugzeugachsen“: aus `IMU_ROTATION_CW_DEG` oder aus drei Lagen (waagerecht, Nase hoch, rechter Flügel nach unten) mit Plausibilitätsprüfung; im NVS gespeichert |
 | `imu/ImuSensorBase.h` | Das Gemeinsame aller IMUs: Gyro-Kalibrierung + Prüfung vor dem Flug (Ruhe, 1g, „oben“ passt zum Einbau), Einbaukalibrierung (`calibrateOrientation()`), Skalierung, Drehung, Luftfahrt-Vorzeichen, Busfehler |
-| `imu/AttitudeEstimator.h` | Komplementärfilter für Rollen/Nicken, Integral des Gierens |
+| `imu/AttitudeEstimator.h` | „Unten“-Vektor in Flugzeugachsen: das Gyro dreht ihn, der Beschleunigungsmesser abzüglich Zentripetalbeschleunigung ω×V (Geschwindigkeit per `setForwardSpeed` vom Autopiloten) zieht ihn langsam nach; Kurs — Integral von ψ̇ über Rollen/Nicken |
 | `imu/MPU6050_Sensor.h` | MPU6050/MPU6500 (Chip über WHO_AM_I erkannt): ±2000°/s, ±16g, DLPF ~41 Hz, 1 kHz. **Auf dem Prüfstand** |
 | `imu/ICM42688_Sensor.h` | ICM-42688-P: ±2000°/s, ±16g, 1 kHz, UI-Filter 50 Hz. Nicht an der Hardware getestet |
 | `imu/LSM6DSV_Sensor.h` | LSM6DSV/16X/32X: ±2000°/s, ±16g, 960 Hz, LPF1/LPF2; I2C 0x6A/0x6B oder SPI. Nicht an der Hardware getestet |
