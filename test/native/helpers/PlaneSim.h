@@ -22,7 +22,9 @@
 //     потоке от винта; считаются нагрузка на хвостовое колесо, удары
 //     хвостом и касания винтом; NOSE_WHEEL — нос лежит на колесе, хвост
 //     чиркает на tailStrikePitch. На земле — рысканье: руль направления,
-//     момент винта (нос влево), рулевое колесо, пока касается.
+//     момент винта (нос влево), рулевое колесо, пока касается;
+//   • авария (crashStops, для SITL): касание с креном, жёсткое, носом
+//     или винтом в землю — модель стоит, причина в crashReason.
 //
 // Параметры — модель ~1.2 кг, размах ~1.2 м, крейсер ~15 м/с.
 // Рули: -1..+1 (доля полного хода), газ 0..1.
@@ -30,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 
 enum class SimGear { LEGACY, TAIL_WHEEL, NOSE_WHEEL };
@@ -108,6 +111,17 @@ public:
     int propStrikes = 0;
     int tailStrikes = 0;
 
+    // Авария: включает SITL (тесты по умолчанию — прежняя «вечная» модель).
+    static constexpr double CRASH_ROLL = 30 * DEG;        // касание с креном больше — крыло в землю
+    static constexpr double CRASH_SINK = 3.0;             // м/с: жёстче — шасси не выдержало
+    static constexpr double CRASH_NOSE_DOWN = -10 * DEG;  // без хвостового колеса: носом в землю
+    static constexpr double CRASH_PROP_SPEED = 2.0;       // м/с: винт в землю на этой скорости — сломан
+    bool crashStops = false;
+    bool crashed = false;
+    char crashReason[64] = {};     // по-русски, для тестов и консоли
+    const char* crashKind = "";    // код для Studio: bank, hard, prop, nose
+    double crashValue = 0;         // крен/тангаж, °, или скорость, м/с
+
     // Нагрузка на хвостовое колесо стоящего самолёта.
     static constexpr double staticTailLoadN() { return TAIL_ARM_INERTIA * WEIGHT_MOMENT; }
 
@@ -117,6 +131,38 @@ public:
         s = PlaneState();
         s.onGround = true;
         s.pitch = gear == SimGear::TAIL_WHEEL ? parkPitch : 0.0;
+        crashed = false;
+        crashReason[0] = 0;
+        crashKind = "";
+        crashValue = 0;
+    }
+
+    // Самолёт разбит: стоит, где упал, пока не поставят на полосу.
+    void crash(const char* kind, const char* format, double value)
+    {
+        if (!crashStops || crashed) return;
+        crashed = true;
+        crashKind = kind;
+        crashValue = value;
+        std::snprintf(crashReason, sizeof(crashReason), format, value);
+        const double height = s.height, north = s.north, east = s.east, heading = s.heading, pitch = s.pitch;
+        s = PlaneState();
+        s.north = north;
+        s.east = east;
+        s.heading = heading;
+        s.height = height;
+        s.pitch = pitch;
+        s.onGround = true;
+    }
+
+    // Касание полосы в полёте: не авария ли это.
+    void checkTouchdown()
+    {
+        const double roll = std::remainder(s.roll, 2 * M_PI);
+        if (std::fabs(roll) > CRASH_ROLL) crash("bank", "касание с креном %.0f°", roll / DEG);
+        else if (s.climbRate < -CRASH_SINK) crash("hard", "жёсткое касание %.1f м/с", -s.climbRate);
+        else if (gear == SimGear::TAIL_WHEEL && s.pitch < propStrikePitch) crash("prop", "винт в землю (тангаж %.0f°)", s.pitch / DEG);
+        else if (gear != SimGear::TAIL_WHEEL && s.pitch < CRASH_NOSE_DOWN) crash("nose", "носом в землю (тангаж %.0f°)", s.pitch / DEG);
     }
     double windNorth = 0, windEast = 0;
     double aileronBias = 0;  // перекос: самолёт "тянет" в сторону без стика
@@ -139,6 +185,11 @@ public:
 
     void step(const PlaneControls& c, double dt)
     {
+        if (crashed)
+        {
+            s.height = 0;
+            return;
+        }
         const double v = std::max(s.speed, 0.1);
         const double q = 0.5 * RHO * v * v;
         const double qRatio = (v / V_REF) * (v / V_REF);
@@ -156,6 +207,7 @@ public:
         if (gearModel)
         {
             groundPitch(c, dt, lift, qRatio, v);
+            if (crashed) return;
         }
         else
         {
@@ -220,10 +272,33 @@ public:
             touchdownRoll = s.roll;
             touchdowns++;
             s.height = 0;
+            checkTouchdown();
+            if (crashed) return;
             s.onGround = true;
             s.gamma = 0;
+            if (gear != SimGear::LEGACY) landOnGear();
         }
         if (s.onGround || s.height < 0) s.height = 0;
+    }
+
+    // Касание на колёсах: тангаж в пределы шасси — хвост (или нос) не
+    // уходит в полосу; хвостом вниз — удар хвостом.
+    void landOnGear()
+    {
+        const double upper = gear == SimGear::TAIL_WHEEL ? parkPitch : tailStrikePitch;
+        const double lower = gear == SimGear::TAIL_WHEEL ? propStrikePitch : 0.0;
+        if (s.pitch > upper)
+        {
+            if (gear == SimGear::TAIL_WHEEL) maxTailImpactDps = std::max(maxTailImpactDps, std::fabs(s.pitchRate) / DEG);
+            else tailStrikes++;
+            s.pitch = upper;
+            s.pitchRate = 0;
+        }
+        else if (s.pitch < lower)
+        {
+            s.pitch = lower;
+            s.pitchRate = std::max(0.0, s.pitchRate);
+        }
     }
 
     // Тангаж на колёсах: самолёт качается на основных колёсах.
@@ -264,6 +339,8 @@ public:
         if (next <= lower)
         {
             if (gear == SimGear::TAIL_WHEEL && s.pitch > lower + 1e-9) propStrikes++;
+            // винт касается полосы на ходу — сломан
+            if (gear == SimGear::TAIL_WHEEL && s.speed > CRASH_PROP_SPEED) crash("prop", "винт в землю на %.0f м/с", s.speed);
             next = lower;
             s.pitchRate = std::max(0.0, s.pitchRate);
         }
@@ -274,6 +351,7 @@ public:
     // рулевое колесо, пока касается полосы.
     void groundYaw(const PlaneControls& c, double dt, double v, double qRatio)
     {
+        (void)v;
         const double throttle = std::clamp(c.throttle, 0.0, 1.0);
         const double qTail = qRatio + PROPWASH * throttle;
         s.yawRate += (GROUND_RUDDER_POWER * c.rudder * qTail + P_FACTOR * throttle - GROUND_YAW_DAMPING * s.yawRate) * dt;
@@ -281,7 +359,7 @@ public:
         const bool wheelDown = gear == SimGear::NOSE_WHEEL ? s.pitch <= 0.5 * DEG : s.pitch >= parkPitch - 0.5 * DEG;
         if (wheelDown)
         {
-            const double wheelRate = v * c.rudder * MAX_STEER / WHEELBASE;
+            const double wheelRate = s.speed * c.rudder * MAX_STEER / WHEELBASE;
             s.yawRate += (wheelRate - s.yawRate) * std::min(1.0, WHEEL_GRIP * dt);
         }
     }

@@ -17,7 +17,13 @@
 //   ← "\x02sim wind <север> <восток> <порывы>\n" — ветер, м/с;
 //   ← "\x02sim launch\n" — бросок с руки: 11 м/с вперёд на высоте плеча;
 //   → "@sim {...}\n" ~30 раз в секунду: "veh":"plane", положение (NED, м),
-//     кватернион, скорость, рули, газ, воздушная скорость, режим.
+//     кватернион, скорость, рули, газ, воздушная скорость, режим, шасси
+//     ("gear": "tail"/"nose") и авария ("crash": bank/hard/prop/nose,
+//     "crashv": крен/тангаж °, или скорость м/с — самолёт стоит, пока не
+//     придёт "sim reset"; в консоль — строка «SITL: авария — …»).
+// Шасси модели — LANDING_GEAR из Config.h. Хвостовому колесу автовзлёт
+// нужна наземная калибровка (горизонт + стоянка): её SITL делает сам
+// после загрузки — «руки» модели поднимают хвост и опускают обратно.
 // Время — как в жизни: 1 мс модели = 1 мс часов ПК.
 //
 // Настройки самолёта — в Config.h копии исходников (Studio пишет туда
@@ -79,6 +85,10 @@ namespace
 
     // бросок с руки: до этого времени модели самолёт разгоняют руками
     double launchUntil = -1;
+
+    // наземная калибровка шасси: сколько раз SITL её запускал сам
+    int groundCalAttempts = 0;
+    bool groundCalReported = false;
 
     // удельная сила: производная скорости над землёй
     double prevVel[3] = {};
@@ -179,9 +189,61 @@ namespace
         return CELLS * cell - amps * 0.015 * CELLS;
     }
 
+    // Наземная калибровка, как на столе: шаг 1 — «руки» поднимают хвост до
+    // горизонта и держат, шаг 2 — опускают на хвостовое колесо.
+    void calibrationHands(double dt)
+    {
+        PlaneState& s = plane.s;
+        if (plane.gear != SimGear::TAIL_WHEEL || !s.onGround || plane.crashed || s.speed > 0.5) return;
+        const GroundCalibration::Stage stage = flightController.getCalibration().getStage();
+        double target;
+        if (stage == GroundCalibration::Stage::LEVEL) target = 0.0;
+        else if (stage == GroundCalibration::Stage::PARK && s.pitch < plane.parkPitch - 1e-6) target = plane.parkPitch;
+        else return;
+        const double maxStep = 8.0 / DEG * dt;   // 8 °/с — плавно, как руками
+        const double next = s.pitch + std::clamp(target - s.pitch, -maxStep, maxStep);
+        s.pitchRate = (next - s.pitch) / dt;
+        s.pitch = next;
+    }
+
+    // Калибровки шасси нет — запустить (до трёх раз: ARM или 'c' её отменяют).
+    void autoGroundCalibration()
+    {
+        if (Config::LANDING_GEAR != Config::LandingGear::TAIL_WHEEL) return;
+        float parkPitch, parkRoll;
+        if (imuSensor.getParkingAttitude(parkPitch, parkRoll))
+        {
+            if (groundCalAttempts > 0 && !groundCalReported)
+            {
+                groundCalReported = true;
+                bootLog += "SITL: калибровка шасси (горизонт и стоянка) сделана моделью\r\n";
+            }
+            return;
+        }
+        const GroundCalibration& cal = flightController.getCalibration();
+        if (groundCalAttempts >= 3 || cal.isActive() || flightController.isArmed() || plane.crashed ||
+            !plane.s.onGround || plane.s.speed > 0.5 || simTime() < 1.0)
+            return;
+        groundCalAttempts++;
+        Serial.println("SITL: калибровки шасси нет — модель сделает её сама (~8 с, ARM подождёт)");
+        flightController.toggleGroundCalibration();
+    }
+
+    bool crashReported = false;
+
     void stepModel()
     {
         const double dt = STEP_US / 1e6;
+        if (plane.crashed != crashReported)
+        {
+            crashReported = plane.crashed;
+            if (plane.crashed)
+            {
+                Serial.print("SITL: авария — ");
+                Serial.print(plane.crashReason);
+                Serial.println(". На полосу — R (sim reset)");
+            }
+        }
         controls = readControls();
         stepWind(dt);
         if (simTime() < launchUntil && plane.s.speed < 11.0)
@@ -193,6 +255,7 @@ namespace
             plane.s.gamma = 0.05;
         }
         for (int i = 0; i < 2; ++i) plane.step(controls, dt / 2);
+        calibrationHands(dt);
         stepBattery(controls.throttle, dt);
 
         double v[3];
@@ -311,7 +374,7 @@ namespace
         }
         else if (line == "launch")
         {
-            if (plane.s.onGround) launchUntil = simTime() + 0.4;
+            if (plane.s.onGround && !plane.crashed) launchUntil = simTime() + 0.4;
         }
         else if (line.rfind("wind ", 0) == 0)
         {
@@ -397,12 +460,15 @@ namespace
         const double qz = cos(hf) * cos(ht) * sin(hp) - sin(hf) * sin(ht) * cos(hp);
         double v[3];
         groundVelocity(v);
-        char buf[900];
+        char crash[96] = "";
+        if (plane.crashed) std::snprintf(crash, sizeof(crash), ",\"crash\":\"%s\",\"crashv\":%.1f", plane.crashKind, plane.crashValue);
+        const char* gear = plane.gear == SimGear::TAIL_WHEEL ? "tail" : "nose";
+        char buf[1000];
         std::snprintf(buf, sizeof(buf),
-                      "@sim {\"veh\":\"plane\",\"t\":%.3f,\"pos\":[%.3f,%.3f,%.3f],\"q\":[%.5f,%.5f,%.5f,%.5f],\"vel\":[%.2f,%.2f,%.2f],"
+                      "@sim {\"veh\":\"plane\",\"gear\":\"%s\"%s,\"t\":%.3f,\"pos\":[%.3f,%.3f,%.3f],\"q\":[%.5f,%.5f,%.5f,%.5f],\"vel\":[%.2f,%.2f,%.2f],"
                       "\"arm\":%s,\"gnd\":%s,\"volts\":%.2f,\"amps\":%.1f,\"wind\":[%.1f,%.1f],\"rc\":%s,\"m\":[%.3f],\"hz\":[%.0f],"
                       "\"srv\":[%.3f,%.3f,%.3f,%.3f],\"as\":%.1f,\"mode\":\"%s\"}\n",
-                      simTime(), s.north, s.east, -s.height, qw, qx, qy, qz, v[0], v[1], v[2],
+                      gear, crash, simTime(), s.north, s.east, -s.height, qw, qx, qy, qz, v[0], v[1], v[2],
                       flightController.isArmed() ? "true" : "false", s.onGround ? "true" : "false", batteryVolts(), amps,
                       plane.windNorth, plane.windEast, haveRcInput ? "true" : "false", controls.throttle, controls.throttle * 180.0,
                       controls.aileron, controls.elevator, controls.rudder, controls.flaps, s.speed, autopilot.getModeName());
@@ -434,6 +500,7 @@ namespace
             if (HardwareSerial* rx = fake::uartByRx(Config::PIN_RC_RX)) rx->pushRx(ibusFrame(rc));
         }
 
+        autoGroundCalibration();
         receive();
         transmit();
         if (now - lastSimFrameUs >= 33000)
@@ -506,6 +573,8 @@ int main(int argc, char** argv)
         magChip.attach(*external, 0x7C);
         magChip.install();
     }
+    plane.gear = Config::LANDING_GEAR == Config::LandingGear::TAIL_WHEEL ? SimGear::TAIL_WHEEL : SimGear::NOSE_WHEEL;
+    plane.crashStops = true;
     resetPlane();
     world.lat = origin.lat;
     world.lon = origin.lon;

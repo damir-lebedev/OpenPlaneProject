@@ -16,6 +16,7 @@
 #include <unity.h>
 
 #include <cmath>
+#include <cstring>
 
 #include "helpers/SimHarness.h"
 
@@ -443,8 +444,10 @@ void test_sim_auto_land()
 {
     Sim sim(TABLE, false, false, "land");
     startCruising(sim, 40, 15, 0);
+    sim.plane.crashStops = true;   // как в SITL: посадка — не авария
     sim.autopilot.setMode(MODE_AUTO_LAND);
     TEST_ASSERT_TRUE(sim.runUntil([&] { return sim.plane.touchdowns > 0; }, 120));
+    TEST_ASSERT_FALSE_MESSAGE(sim.plane.crashed, sim.plane.crashReason);
     TEST_ASSERT_GREATER_THAN_FLOAT(-1.5f, sim.plane.touchdownVerticalSpeed);   // мягко
     TEST_ASSERT_LESS_THAN_FLOAT(5.0f, fabs(sim.plane.touchdownRoll * 57.3));
     TEST_ASSERT_GREATER_THAN_FLOAT(-5.0f, sim.plane.touchdownPitch * 57.3);    // не носом в землю
@@ -723,6 +726,131 @@ void test_sim_sensor_failures_in_flight()
     TEST_ASSERT_FLOAT_WITHIN(0.02, 0.0, sim.lastControl().aileron);
 }
 
+// P79: модель без прошивки — шасси и авария, как их видит SITL.
+namespace
+{
+    PlaneSim tailDragger()
+    {
+        PlaneSim p;
+        p.gear = SimGear::TAIL_WHEEL;
+        p.crashStops = true;
+        p.placeOnGround();
+        return p;
+    }
+
+    // Падает на полосу с заданными креном, тангажом и снижением.
+    void dropOnRunway(PlaneSim& p, double rollDeg, double pitchDeg, double sinkMs)
+    {
+        p.setCruise(0.0005, 14, 0);   // касание — в первом же шаге
+        p.s.roll = rollDeg * PlaneSim::DEG;
+        p.s.pitch = pitchDeg * PlaneSim::DEG;
+        p.s.gamma = -std::asin(sinkMs / 14.0);
+        PlaneControls c;
+        for (int i = 0; i < 200 && !p.s.onGround; ++i) p.step(c, 0.001);
+    }
+}
+
+void test_sim_model_touchdown_with_bank_is_crash()
+{
+    PlaneSim p = tailDragger();
+    dropOnRunway(p, 130, 5, 1.0);
+    TEST_ASSERT_TRUE(p.crashed);
+    TEST_ASSERT_NOT_NULL(std::strstr(p.crashReason, "крен"));
+    // разбит — стоит, где упал, рули не оживляют
+    const double north = p.s.north;
+    PlaneControls full;
+    full.throttle = 1;
+    full.elevator = 1;
+    for (int i = 0; i < 1000; ++i) p.step(full, 0.001);
+    TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(north), static_cast<float>(p.s.north));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, static_cast<float>(p.s.speed));
+    // на полосу — снова целый
+    p.placeOnGround();
+    TEST_ASSERT_FALSE(p.crashed);
+    TEST_ASSERT_EQUAL_STRING("", p.crashReason);
+}
+
+void test_sim_model_hard_and_nose_down_touchdowns()
+{
+    PlaneSim hard = tailDragger();
+    dropOnRunway(hard, 0, 5, 4.0);
+    TEST_ASSERT_TRUE(hard.crashed);
+    TEST_ASSERT_NOT_NULL(std::strstr(hard.crashReason, "жёсткое"));
+
+    PlaneSim prop = tailDragger();
+    dropOnRunway(prop, 0, -8, 1.0);
+    TEST_ASSERT_TRUE(prop.crashed);
+    TEST_ASSERT_NOT_NULL(std::strstr(prop.crashReason, "винт"));
+
+    PlaneSim nose;
+    nose.gear = SimGear::NOSE_WHEEL;
+    nose.crashStops = true;
+    dropOnRunway(nose, 0, -15, 1.0);
+    TEST_ASSERT_TRUE(nose.crashed);
+    TEST_ASSERT_NOT_NULL(std::strstr(nose.crashReason, "носом"));
+
+    PlaneSim soft = tailDragger();
+    dropOnRunway(soft, 5, 4, 1.0);
+    TEST_ASSERT_FALSE_MESSAGE(soft.crashed, soft.crashReason);
+    TEST_ASSERT_TRUE(soft.s.onGround);
+
+    // в тестах по умолчанию аварии нет — прежняя модель
+    PlaneSim old;
+    dropOnRunway(old, 130, 5, 1.0);
+    TEST_ASSERT_FALSE(old.crashed);
+}
+
+// Хвостом вперёд на полосу (нос выше стоянки): хвост не уходит в землю.
+void test_sim_model_tail_first_touchdown_stops_at_parking_pitch()
+{
+    PlaneSim p = tailDragger();
+    dropOnRunway(p, 0, 18, 0.5);
+    TEST_ASSERT_FALSE_MESSAGE(p.crashed, p.crashReason);
+    TEST_ASSERT_TRUE(p.s.onGround);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, static_cast<float>(p.parkPitch), static_cast<float>(p.s.pitch));
+    TEST_ASSERT_GREATER_THAN_FLOAT(0.0f, static_cast<float>(p.maxTailImpactDps));
+
+    // ручка на себя на земле — нос не выше стоянки
+    p.s.speed = 6;
+    PlaneControls back;
+    back.elevator = 1;
+    for (int i = 0; i < 2000; ++i)
+    {
+        p.step(back, 0.001);
+        TEST_ASSERT_TRUE(p.s.pitch <= p.parkPitch + 1e-9);
+    }
+}
+
+// Рулёжка: полный руль на 5 м/с — разворот ≥ 30 °/с; на месте — ни с места.
+void test_sim_model_ground_steering()
+{
+    PlaneSim p = tailDragger();
+    p.s.speed = 5;
+    PlaneControls c;
+    c.rudder = 0.6;   // RUDDER_MAX_US = 300 из 500
+    c.throttle = 0.3;
+    for (int i = 0; i < 500; ++i) p.step(c, 0.001);
+    TEST_ASSERT_GREATER_OR_EQUAL_FLOAT(30.0f, static_cast<float>(p.s.yawRate / PlaneSim::DEG));
+
+    PlaneSim still = tailDragger();
+    PlaneControls rudder;
+    rudder.rudder = 1;
+    for (int i = 0; i < 2000; ++i) still.step(rudder, 0.001);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 0.0f, static_cast<float>(still.s.heading / PlaneSim::DEG));
+}
+
+// Винт в землю на разбеге (ручка от себя) — авария.
+void test_sim_model_prop_strike_on_takeoff_roll_is_crash()
+{
+    PlaneSim p = tailDragger();
+    PlaneControls c;
+    c.throttle = 1;
+    c.elevator = -1;
+    for (int i = 0; i < 5000 && !p.crashed; ++i) p.step(c, 0.001);
+    TEST_ASSERT_TRUE(p.crashed);
+    TEST_ASSERT_NOT_NULL(std::strstr(p.crashReason, "винт"));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -748,5 +876,10 @@ int main()
     RUN_TEST(test_sim_real_pitot_in_the_loop);
     RUN_TEST(test_sim_auto_trim_learns_crooked_plane);
     RUN_TEST(test_sim_sensor_failures_in_flight);
+    RUN_TEST(test_sim_model_touchdown_with_bank_is_crash);
+    RUN_TEST(test_sim_model_hard_and_nose_down_touchdowns);
+    RUN_TEST(test_sim_model_tail_first_touchdown_stops_at_parking_pitch);
+    RUN_TEST(test_sim_model_ground_steering);
+    RUN_TEST(test_sim_model_prop_strike_on_takeoff_roll_is_crash);
     return UNITY_END();
 }
