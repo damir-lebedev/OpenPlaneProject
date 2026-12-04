@@ -188,6 +188,8 @@ Draw a circle around yourself and a ceiling — that's it. **In any mode, even A
 
 Not a game with similar physics — it is **the same firmware** that goes into the copter (same PID, filters, modes and protections), built for a PC (`pio run -e sitl`), with a flight model instead of sensors. Sticks — your radio over USB, a gamepad or the keyboard; chase, FPV or ground camera; gates to practise; crashed — press `R` and you're back on the pad. The Simulator tab in OpenPlane Studio — free.
 
+**The plane too.** The wing firmware flies on a PC with a plane model (`pio run -e sitl-plane`) — with the settings of your plane from the Studio hangar: runway takeoff or hand launch (`L`), modes on SwC, and the “Radio off” button (`F`) shows what failsafe will do. Fly the first flight here first; scripted, without a human — `tools/sitl_plane_check.py`.
+
 ---
 
 ## 🌬️ A pitot tube for pennies
