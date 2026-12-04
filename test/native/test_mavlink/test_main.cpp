@@ -290,15 +290,10 @@ void test_mode_mapping_roundtrip()
         const AutopilotMode mode = static_cast<AutopilotMode>(m);
         const uint32_t custom = MavlinkModes::toCustomMode(mode, false, false);
         AutopilotMode back;
-        if (MavlinkModes::fromCustomMode(custom, back))
-        {
-            // Туда-обратно — тот же режим, кроме общих номеров (LAUNCH -> TAKEOFF).
-            if (mode != MODE_LAUNCH) TEST_ASSERT_EQUAL(mode, back);
-        }
-        else
-        {
-            TEST_ASSERT_EQUAL(MODE_AUTO_LAND, mode);   // AUTO с земли не включается
-        }
+        // Каждый режим включается с земли; туда-обратно — тот же режим,
+        // кроме общих номеров (LAUNCH -> TAKEOFF, AUTO_LAND -> AUTO).
+        TEST_ASSERT_TRUE(MavlinkModes::fromCustomMode(custom, back));
+        if (mode != MODE_LAUNCH && mode != MODE_AUTO_LAND) TEST_ASSERT_EQUAL(mode, back);
     }
     TEST_ASSERT_EQUAL(MavlinkModes::PLANE_RTL, MavlinkModes::toCustomMode(MODE_STABILIZE, true, false));
     TEST_ASSERT_EQUAL(MavlinkModes::PLANE_CIRCLE, MavlinkModes::toCustomMode(MODE_STABILIZE, false, true));

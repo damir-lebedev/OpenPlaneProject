@@ -37,6 +37,7 @@
 //   pyro reset — снять блокировку после боевого импульса (только DISARM);
 //   bb rec <с> — проба чёрного ящика (BlackBoxCore, идёт через консоль);
 //   beep test — три коротких писка пищалкой (только DISARM, control/Beeper.h);
+//   mis ...  — миссия AUTO: clear / wp ... / save N crc / get (autopilot/Mission.h);
 //   cam snap — снимок камеры (если она есть): строки "@cam {...}" с кадром
 //             JPEG кусками в base64 (telemetry/CameraStream.h).
 //
@@ -72,7 +73,8 @@ public:
     explicit AppLink(FlightController& flightController, Autopilot* ap = nullptr, LoopStats* stats = nullptr)
         : controller(flightController),
           autopilot(ap),
-          loopStats(stats)
+          loopStats(stats),
+          missionUpload(ap ? &ap->getMission() : nullptr)
     {
     }
 
@@ -125,6 +127,7 @@ public:
             controller.requestPyroReset();
             return true;
         }
+        if (missionUpload.handle(command, controller.isArmed(), Serial)) return true;
         if (strcmp(command, "beep test") == 0)
         {
             controller.requestBeepTest();
@@ -174,6 +177,12 @@ public:
         w.str(autopilot ? autopilot->getModeName() : "MANUAL");
         w.add(",\"rx\":\"%s\"", receiver.isFrameTimeout() ? "lost" : receiver.isFailsafeReported() ? "fs" : "ok");
         if (receiver.getLinkQuality() >= 0) w.add(",\"lq\":%d", static_cast<int>(receiver.getLinkQuality()));
+        if (autopilot && autopilot->getMission().count() > 0)
+        {
+            // Миссия: текущая точка (0 — не идёт), всего точек.
+            w.add(",\"wp\":[%u,%u]", static_cast<unsigned>(autopilot->getMissionRunner().getItemNumber()),
+                  static_cast<unsigned>(autopilot->getMission().count()));
+        }
 
         w.add(",\"ch\":[");
         for (uint8_t i = 0; i < Config::RC_CHANNELS; ++i)
@@ -324,6 +333,7 @@ private:
     const MavlinkTelemetry* mavlink = nullptr;
     Autopilot* autopilot;
     LoopStats* loopStats;
+    MissionUpload missionUpload;
     CameraStream* camera = nullptr;
     void (*cameraDiag)() = nullptr;
 

@@ -980,7 +980,7 @@ void test_web_set_mode_goes_through_mailbox()
     WebRig web;
     TEST_ASSERT_EQUAL(400, web.post("/api/setmode", nullptr).code);
     TEST_ASSERT_TRUE(contains(web.http->lastResponse().body, "no data"));
-    TEST_ASSERT_EQUAL(400, web.post("/api/setmode", "{\"mode\":12}").code);   // MODE_COUNT
+    TEST_ASSERT_EQUAL(400, web.post("/api/setmode", "{\"mode\":13}").code);   // MODE_COUNT
     TEST_ASSERT_EQUAL(400, web.post("/api/setmode", "{\"speed\":1}").code);
 
     TEST_ASSERT_EQUAL(200, web.post("/api/setmode", "{\"mode\":3}").code);

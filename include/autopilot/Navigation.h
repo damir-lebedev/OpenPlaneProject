@@ -106,6 +106,48 @@ namespace Guidance
         return Geo::wrap360(bearingFromCenterDeg + (clockwise ? offset : -offset));
     }
 
+    // Наведение L1 по линии from -> to: самолёт целится в точку на линии в
+    // L1 метрах впереди (L1 = NAV_L1_PERIOD_S · NAV_L1_DAMPING · V / π);
+    // поперечное ускорение 2·V²/L1·sin η, η — угол между путём и
+    // направлением на эту точку (не больше 90°: летит прочь — самый
+    // крутой разворот). Дальше L1 от линии — заход к ней под прямым углом.
+    // Крен = atan(a/g) в пределах bankLimit. aimCourse — куда целится.
+    inline float l1Bank(const GeoPoint& from, const GeoPoint& to, const GeoPoint& position, float courseDeg,
+                        float groundSpeedMs, float bankLimitDeg, float* aimCourse = nullptr)
+    {
+        const float speed = max(groundSpeedMs, 1.0f);
+        const float l1 = max(Config::NAV_L1_PERIOD_S * Config::NAV_L1_DAMPING * speed / 3.14159265f,
+                             Config::NAV_L1_MIN_M);
+
+        float legN, legE, posN, posE;
+        Geo::offsetNE(from, to, legN, legE);
+        Geo::offsetNE(from, position, posN, posE);
+        const float legLength = sqrtf(legN * legN + legE * legE);
+
+        float aimN, aimE;   // точка прицела относительно самолёта
+        if (legLength < 1.0f)
+        {
+            Geo::offsetNE(position, to, aimN, aimE);
+        }
+        else
+        {
+            const float uN = legN / legLength, uE = legE / legLength;
+            const float along = posN * uN + posE * uE;
+            const float cross = posE * uN - posN * uE;   // + справа от линии
+            const float ahead = fabsf(cross) < l1 ? sqrtf(l1 * l1 - cross * cross) : 0.0f;
+            const float pN = (along + ahead) * uN, pE = (along + ahead) * uE;
+            aimN = pN - posN;
+            aimE = pE - posE;
+        }
+
+        const float aim = Geo::wrap360(atan2f(aimE, aimN) / static_cast<float>(Geo::DEG));
+        if (aimCourse) *aimCourse = aim;
+        const float eta = constrain(Geo::wrap180(aim - courseDeg), -90.0f, 90.0f) * static_cast<float>(Geo::DEG);
+        const float lateral = 2.0f * speed * speed / l1 * sinf(eta);
+        const float bank = atanf(lateral / Geo::GRAVITY) / static_cast<float>(Geo::DEG);
+        return constrain(bank, -bankLimitDeg, bankLimitDeg);
+    }
+
     // Крен установившегося круга радиусом radius на скорости speed:
     // tg φ = V² / (g·R).
     inline float orbitBankDeg(float speedMs, float radiusM)

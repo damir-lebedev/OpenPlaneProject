@@ -46,6 +46,7 @@ public:
             case MODE_AUTO_LAND:    return "LAND";
             case MODE_SOARING:      return "SOAR";
             case MODE_RESCUE:       return "RESQ";
+            case MODE_AUTO:         return "AUTO";
             default:                return "?";
         }
     }

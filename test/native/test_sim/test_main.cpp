@@ -451,6 +451,115 @@ void test_sim_auto_land()
     TEST_ASSERT_EQUAL_FLOAT(0.0f, sim.lastControl().throttle);
 }
 
+// P76: AUTO — миссия по точкам. Квадрат 400 м с кругом над третьей точкой
+// в боковой ветер 4 м/с: каждая точка пройдена ближе 35 м, на прямой
+// участок самолёт держит линию (±15 м), в конце — домой (RTH).
+namespace
+{
+    MissionItem simPoint(const Sim& sim, float north, float east, int16_t alt,
+                         MissionAction a = MissionAction::WAYPOINT, uint8_t turns = 0)
+    {
+        const GeoPoint p = Geo::moved(sim.origin, north, east);
+        MissionItem it;
+        it.latE7 = static_cast<int32_t>(lround(p.lat * 1e7));
+        it.lonE7 = static_cast<int32_t>(lround(p.lon * 1e7));
+        it.altitudeM = alt;
+        it.action = a;
+        it.turns = turns;
+        return it;
+    }
+}
+
+void test_sim_auto_mission_square_in_crosswind()
+{
+    Sim sim(TABLE, false, false, "auto");
+    sim.realisticImu = true;
+    sim.plane.windNorth = 4.0;
+    const MissionItem list[4] = {
+        simPoint(sim, 400, 0, 60),
+        simPoint(sim, 400, 400, 60),
+        simPoint(sim, 0, 400, 50, MissionAction::LOITER, 1),
+        simPoint(sim, -200, 0, 50),
+    };
+    TEST_ASSERT_TRUE(sim.autopilot.getMission().assign(list, 4));
+    startCruising(sim, 40, 15, 0);
+    sim.autopilot.setMode(MODE_AUTO);
+
+    const float targets[4][2] = {{400, 0}, {400, 400}, {0, 400}, {-200, 0}};
+    double closest[4] = {1e9, 1e9, 1e9, 1e9};
+    double worstLine = 0;
+    bool done = false;
+    for (int i = 0; i < 3000 && !done; ++i)   // до 300 с
+    {
+        sim.run(0.1);
+        const uint8_t wp = sim.autopilot.getMissionRunner().getItemNumber();
+        for (int k = 0; k < 4; ++k)
+            closest[k] = std::min(closest[k], sim.distanceFrom(targets[k][0], targets[k][1]));
+        // Участок 1 -> 2 (на восток по north = 400), середина.
+        if (wp == 2 && sim.plane.s.east > 150 && sim.plane.s.east < 300)
+            worstLine = std::max(worstLine, fabs(sim.plane.s.north - 400));
+        done = sim.autopilot.getMissionRunner().getState() == MissionRunner::State::DONE;
+    }
+    char info[160];
+    snprintf(info, sizeof(info), "closest %.0f %.0f %.0f %.0f line %.1f t %.0f", closest[0], closest[1], closest[2],
+             closest[3], worstLine, sim.time);
+    TEST_ASSERT_TRUE_MESSAGE(done, info);
+    for (int k = 0; k < 4; ++k)
+    {
+        // Круг вокруг точки 3 — на радиусе, остальные — пролётом.
+        const double limit = k == 2 ? Config::LOITER_RADIUS_M + 15 : 35;
+        TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(limit, closest[k], info);
+    }
+    TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(15.0f, worstLine, info);
+
+    // Миссия окончена — домой и круги над домом, режим остаётся AUTO.
+    TEST_ASSERT_TRUE(sim.runUntil([&] { return sim.distanceHome() < 80; }, 120));
+    TEST_ASSERT_EQUAL(MODE_AUTO, sim.autopilot.getMode());
+}
+
+// P76: связь потеряна в AUTO — домой (failsafe поверх миссии), вернулась —
+// миссия продолжается с той же точки.
+void test_sim_auto_mission_failsafe_then_resume()
+{
+    Sim sim(TABLE, false, false, "auto_fs");
+    const MissionItem list[2] = {simPoint(sim, 800, 0, 50), simPoint(sim, 800, 800, 50)};
+    sim.autopilot.getMission().assign(list, 2);
+    startCruising(sim, 50, 15, 0);
+    sim.autopilot.setMode(MODE_AUTO);
+    sim.run(20);
+    TEST_ASSERT_EQUAL_UINT8(1, sim.autopilot.getMissionRunner().getItemNumber());
+    const double before = sim.distanceHome();
+    sim.linkUp = false;
+    sim.run(30);
+    TEST_ASSERT_EQUAL_STRING("FAILSAFE_RTH", sim.autopilot.getModeName());
+    TEST_ASSERT_LESS_THAN_FLOAT(before, sim.distanceHome());
+    sim.linkUp = true;
+    sim.run(1);
+    TEST_ASSERT_EQUAL_STRING("AUTO", sim.autopilot.getModeName());
+    TEST_ASSERT_EQUAL_UINT8(1, sim.autopilot.getMissionRunner().getItemNumber());
+    TEST_ASSERT_TRUE(sim.runUntil([&] { return sim.autopilot.getMissionRunner().getItemNumber() == 2; }, 120));
+}
+
+// P76: посадка точкой миссии — заход по линии, глиссада, выравнивание:
+// касание мягкое, у линии, недалеко от точки, мотор выключен.
+void test_sim_auto_mission_lands_on_point()
+{
+    Sim sim(TABLE, false, false, "auto_land");
+    const MissionItem list[2] = {simPoint(sim, 300, 0, 40), simPoint(sim, 900, 0, 0, MissionAction::LAND)};
+    sim.autopilot.getMission().assign(list, 2);
+    startCruising(sim, 40, 15, 0);
+    sim.autopilot.setMode(MODE_AUTO);
+    TEST_ASSERT_TRUE(sim.runUntil([&] { return sim.plane.touchdowns > 0; }, 150));
+    char info[128];
+    snprintf(info, sizeof(info), "touchdown n %.0f e %.1f vs %.2f", sim.plane.s.north, sim.plane.s.east,
+             sim.plane.touchdownVerticalSpeed);
+    TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(10.0f, fabs(sim.plane.s.east), info);
+    TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(120.0f, fabs(sim.plane.s.north - 900), info);
+    TEST_ASSERT_GREATER_THAN_FLOAT_MESSAGE(-1.5f, sim.plane.touchdownVerticalSpeed, info);
+    TEST_ASSERT_LESS_THAN_FLOAT(5.0f, fabs(sim.plane.touchdownRoll * 57.3));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, sim.lastControl().throttle);
+}
+
 void test_sim_soaring_climbs_in_thermal()
 {
     Sim sim(TABLE, false, false, "soaring");
@@ -630,6 +739,9 @@ int main()
     RUN_TEST(test_sim_takeoff_aborted_by_throttle);
     RUN_TEST(test_sim_hand_launch);
     RUN_TEST(test_sim_auto_land);
+    RUN_TEST(test_sim_auto_mission_square_in_crosswind);
+    RUN_TEST(test_sim_auto_mission_failsafe_then_resume);
+    RUN_TEST(test_sim_auto_mission_lands_on_point);
     RUN_TEST(test_sim_soaring_climbs_in_thermal);
     RUN_TEST(test_sim_rescue_from_spiral_dive);
     RUN_TEST(test_sim_airspeed_hold_and_stall_protection);

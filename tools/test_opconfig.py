@@ -78,7 +78,8 @@ class OpconfigTest(unittest.TestCase):
         self.assertTrue(envs["esp32-s3"]["outputs"]["aux1"])
 
         modes = {x["id"]: x for x in m["modes"]}
-        self.assertEqual(12, len(modes))
+        self.assertEqual(13, len(modes))
+        self.assertEqual(12, modes["MODE_AUTO"]["value"])
         self.assertEqual([], modes["MODE_MANUAL"]["needs"])
         self.assertEqual(["imu", "baro", "gps"], modes["MODE_RTH"]["needs"])
         self.assertIn("wheels", modes["MODE_AUTO_TAKEOFF"]["needs"])

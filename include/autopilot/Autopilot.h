@@ -6,6 +6,7 @@
 #include "autopilot/AutoTrim.h"
 #include "autopilot/AutopilotTypes.h"
 #include "autopilot/LaunchController.h"
+#include "autopilot/Mission.h"
 #include "autopilot/Navigation.h"
 #include "autopilot/PidController.h"
 #include "autopilot/SoaringController.h"
@@ -107,6 +108,7 @@ public:
     bool begin()
     {
         autoTrim.load();
+        mission.load();
 
         if (!imuSensor || !baroSensor)
         {
@@ -148,6 +150,7 @@ public:
         if (airspeedSensor) airspeedSensor->update();
 
         updateNavigation(armedEdge);
+        if (armedEdge) missionRunner.restart();
         if (disarmedEdge) trimSavePending = true;
         if (trimSavePending && !armed && looksLanded())
         {
@@ -258,6 +261,9 @@ public:
     float getDesiredPitch() const { return desiredPitch; }
     float getTargetAltitude() const { return targetAltitude; }
     const NavStatus& getNavStatus() const { return nav; }
+    Mission& getMission() { return mission; }
+    const Mission& getMission() const { return mission; }
+    const MissionRunner& getMissionRunner() const { return missionRunner; }
     const PilotInputs& getInputs() const { return inputs; }
 
     LaunchController::State getLaunchState() const { return launch.getState(); }
@@ -338,6 +344,9 @@ private:
     TakeoffController takeoff;
     SoaringController soaring;
     AutoTrim autoTrim;
+    Mission mission;
+    MissionRunner missionRunner;
+    bool missionReturning = false;   // AUTO: точки кончились — домой
     bool trimSavePending = false;   // DISARM был, запись ждёт, пока самолёт встанет
 
     PilotInputs inputs;
@@ -660,6 +669,8 @@ private:
         if (loiterHasCenter) loiterCenter = nav.position;
 
         if (currentMode == MODE_RTH) beginReturnHome();
+        missionReturning = false;
+        if (currentMode == MODE_AUTO && nav.gpsGood) missionRunner.begin(mission, nav.position, altitude());
     }
 
     void beginReturnHome()
@@ -685,6 +696,7 @@ private:
             case MODE_AUTO_LAND:    runAutoLand(); break;
             case MODE_SOARING:      runSoaring(); break;
             case MODE_RESCUE:       runRescue(); break;
+            case MODE_AUTO:         runAuto(); break;
             default:                break;
         }
     }
@@ -770,9 +782,9 @@ private:
     }
 
     // Круги вокруг center; без GPS — круг постоянным креном на месте.
-    void orbit(const GeoPoint& center, bool haveCenter)
+    void orbit(const GeoPoint& center, bool haveCenter, float radiusM = 0)
     {
-        const float radius = loiterRadius();
+        const float radius = radiusM > 0 ? radiusM : loiterRadius();
         const float bankLimit = navBankLimit();
         const float feedForward = min(Guidance::orbitBankDeg(nav.speedMs, radius), bankLimit);
 
@@ -801,6 +813,70 @@ private:
         autoThrottle();
         protectFromStall();
         stabilizeOrNeutral();
+    }
+
+    // AUTO: точки миссии (MissionRunner), стики не слушаем. Без GPS или
+    // без миссии — круги (без GPS — постоянным креном на месте), точки
+    // кончились — домой как RTH.
+    void runAuto()
+    {
+        if (!nav.gpsGood || mission.count() == 0)
+        {
+            orbit(loiterCenter, loiterHasCenter);
+            holdAltitudeAutomatically();
+            autoThrottle();
+            protectFromStall();
+            stabilizeOrNeutral();
+            return;
+        }
+        if (missionRunner.getState() == MissionRunner::State::IDLE) missionRunner.begin(mission, nav.position, altitude());
+
+        const GpsData& gps = gpsSensor->getGpsData();
+        const MissionGuidance g = missionRunner.update(mission, nav.position, nav.courseDeg, gps.groundSpeed,
+                                                       altitude(), navBankLimit(), loiterRadius(), dtS);
+        switch (g.kind)
+        {
+            case MissionGuidance::Kind::DONE:
+                if (!missionReturning)
+                {
+                    missionReturning = true;
+                    Serial.println("Autopilot: AUTO — миссия выполнена, домой");
+                    beginReturnHome();
+                }
+                runReturnHome();
+                return;
+
+            case MissionGuidance::Kind::FLARE:
+                targetCourse = g.targetCourseDeg;
+                desiredRoll = Guidance::rollForCourse(targetCourse, nav.courseDeg, navBankLimit());
+                desiredPitch = Config::LAND_FLARE_PITCH_DEG;
+                throttleMode = ThrottleMode::AUTO;
+                autoThrottlePct = 0;
+                stabilizeOrNeutral();
+                return;
+
+            case MissionGuidance::Kind::ORBIT:
+                orbit(g.orbitCenter, true, g.orbitRadiusM);
+                break;
+
+            case MissionGuidance::Kind::LEG:
+                targetCourse = g.targetCourseDeg;
+                desiredRoll = g.bankDeg;
+                break;
+        }
+        targetAltitude = g.altitudeM;
+        holdAltitudeAutomatically();
+        autoThrottle(g.airspeedMs);
+        if (g.landing) autoThrottlePct = min(autoThrottlePct, Config::CRUISE_THROTTLE_MIN_PCT);
+        protectFromStall();
+        stabilizeOrNeutral();
+    }
+
+    void holdAltitudeAutomatically()
+    {
+        desiredPitch = baroReady()
+            ? altitudeControl.pitchFor(targetAltitude, altitude(), climbRate(), nav.speedMs, dtS, armed)
+            : 0.0f;
     }
 
     void runReturnHome()
@@ -1054,11 +1130,12 @@ private:
     // Газ, сваливание, стабилизация
     // --------------------------------------------------------
 
-    void autoThrottle()
+    // airspeedMs > 0 — воздушная скорость участка миссии (только с Пито).
+    void autoThrottle(float airspeedMs = 0)
     {
         const float cruisePct = inputs.knobValue(Knob::CRUISE_SPEED, Config::CRUISE_THROTTLE_MIN_PCT,
                                                  Config::CRUISE_THROTTLE_PCT, Config::CRUISE_THROTTLE_MAX_PCT);
-        const float targetAirspeed = inputs.knobValue(Knob::CRUISE_SPEED, Config::CRUISE_AIRSPEED_MIN_MS,
+        const float targetAirspeed = airspeedMs > 0 ? airspeedMs : inputs.knobValue(Knob::CRUISE_SPEED, Config::CRUISE_AIRSPEED_MIN_MS,
                                                       Config::CRUISE_AIRSPEED_MS, Config::CRUISE_AIRSPEED_MAX_MS);
         const float airspeed = airspeedReady() ? airspeedSensor->getAirspeedData().indicatedMs : 0.0f;
 
@@ -1134,7 +1211,7 @@ private:
 
     static bool isNavigationMode(AutopilotMode mode)
     {
-        return mode == MODE_CRUISE || mode == MODE_LOITER || mode == MODE_RTH || mode == MODE_LAUNCH ||
+        return mode == MODE_CRUISE || mode == MODE_LOITER || mode == MODE_RTH || mode == MODE_LAUNCH || mode == MODE_AUTO ||
                mode == MODE_AUTO_LAND || mode == MODE_SOARING || mode == MODE_RESCUE;
     }
 

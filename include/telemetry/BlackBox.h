@@ -189,6 +189,8 @@ private:
         uint16_t pyroFires = 0;
         uint8_t pyroState = 0;
         uint8_t battAlarm = 0;
+        uint8_t wp = 0;
+        uint8_t missionState = 0;
     } seen;
 
 
@@ -433,6 +435,21 @@ private:
         {
             event("запуск с руки: стадия %u", launch);
             seen.launch = launch;
+        }
+        const MissionRunner& runner = autopilot.getMissionRunner();
+        const uint8_t wp = runner.getItemNumber();
+        const uint8_t missionState = static_cast<uint8_t>(runner.getState());
+        if (wp != seen.wp || missionState != seen.missionState)
+        {
+            const Mission& mission = autopilot.getMission();
+            if (runner.getState() == MissionRunner::State::DONE) event("миссия: выполнена, домой");
+            else if (runner.getState() == MissionRunner::State::FLARE) event("миссия: выравнивание");
+            else if (wp > 0)
+                event("миссия: точка %u/%u %s%s", static_cast<unsigned>(wp), static_cast<unsigned>(mission.count()),
+                      MissionNames::action(mission.item(wp - 1).action),
+                      runner.getState() == MissionRunner::State::LOITER ? " (круги)" : "");
+            seen.wp = wp;
+            seen.missionState = missionState;
         }
         const uint8_t soaring = static_cast<uint8_t>(autopilot.getSoaringState());
         if (soaring != seen.soaring)

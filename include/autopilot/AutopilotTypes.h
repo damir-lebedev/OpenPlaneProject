@@ -50,6 +50,7 @@ enum AutopilotMode : uint8_t
     MODE_AUTO_LAND = 9,     // посадка: планирование, выравнивание у земли  @needs(imu, baro) @better(mag)
     MODE_SOARING = 10,      // парение: мотор выключен, круги в термиках  @needs(imu, baro) @better(gps, pitot)
     MODE_RESCUE = 11,       // "спасите": крылья ровно, набор высоты с мотором  @needs(imu)
+    MODE_AUTO = 12,         // по точкам миссии (план из Studio), в конце — домой (GPS)  @needs(imu, baro, gps) @better(pitot)
     MODE_COUNT
 };
 
@@ -102,6 +103,7 @@ namespace AutopilotNames
             case MODE_AUTO_LAND:    return "AUTO_LAND";
             case MODE_SOARING:      return "SOARING";
             case MODE_RESCUE:       return "RESCUE";
+            case MODE_AUTO:         return "AUTO";
             default:                return "UNKNOWN";
         }
     }
@@ -123,6 +125,7 @@ namespace AutopilotNames
             case MODE_AUTO_LAND:    return "LAND";
             case MODE_SOARING:      return "SOAR";
             case MODE_RESCUE:       return "RESQ";
+            case MODE_AUTO:         return "AUTO";
             default:                return "?";
         }
     }

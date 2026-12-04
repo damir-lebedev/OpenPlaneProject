@@ -1163,6 +1163,19 @@ namespace Config
     // RTH: высота возврата (ниже — набирает по пути, выше — остаётся).
     constexpr float RTH_ALTITUDE_M = 40.0f;  // @range(15, 120)
 
+    // AUTO — миссия по точкам (autopilot/Mission.h). Путь между точками —
+    // наведение L1: прицел на линии в L1 = NAV_L1_PERIOD_S · NAV_L1_DAMPING
+    // · V / π метрах впереди (больше период — плавнее, но дальше от линии).
+    // Точка взята ближе MISSION_ACCEPT_RADIUS_M или за её поперечной
+    // линией. Посадка — глиссада MISSION_LAND_SLOPE (метров высоты на
+    // метр до точки), ниже LAND_FLARE_ALTITUDE_M — выравнивание.
+    constexpr float NAV_L1_PERIOD_S = 15.0f;  // @range(8, 30)
+    constexpr float NAV_L1_DAMPING = 0.75f;  // @range(0.6, 1)
+    constexpr float NAV_L1_MIN_M = 15.0f;
+    constexpr float MISSION_ACCEPT_RADIUS_M = 20.0f;  // @range(5, 100)
+    constexpr float MISSION_LAND_SLOPE = 0.12f;  // @range(0.05, 0.25)
+    constexpr uint8_t MISSION_MAX_ITEMS = 32;
+
     // Дом записывается при ARM, если GPS хороший: 3D-фикс, не меньше
     // HOME_MIN_SATELLITES спутников, точность не хуже HOME_MAX_HACC_M.
     constexpr uint8_t HOME_MIN_SATELLITES = 6;  // @range(4, 15)

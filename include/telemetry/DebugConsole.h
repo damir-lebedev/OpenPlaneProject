@@ -147,7 +147,7 @@ private:
 
     static constexpr char STX = 0x02;
     bool hostLine = false;        // после STX: собирается строка команды ПК
-    char hostBuffer[48] = {};
+    char hostBuffer[96] = {};   // "mis wp ..." — до ~60 символов
     size_t hostLength = 0;
 
     void handle(char key)

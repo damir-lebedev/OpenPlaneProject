@@ -82,6 +82,7 @@ namespace MavlinkModes
             case MODE_AUTO_LAND: return PLANE_AUTO;
             case MODE_SOARING: return PLANE_THERMAL;
             case MODE_RESCUE: return PLANE_STABILIZE;
+            case MODE_AUTO: return PLANE_AUTO;
             default: return PLANE_MANUAL;
         }
     }
@@ -101,7 +102,8 @@ namespace MavlinkModes
             case PLANE_LOITER: mode = MODE_LOITER; return true;
             case PLANE_TAKEOFF: mode = MODE_AUTO_TAKEOFF; return true;
             case PLANE_THERMAL: mode = MODE_SOARING; return true;
-            default: return false;   // AUTO, CIRCLE, GUIDED... — нет у OpenPlane
+            case PLANE_AUTO: mode = MODE_AUTO; return true;
+            default: return false;   // CIRCLE, GUIDED... — нет у OpenPlane
         }
     }
 
