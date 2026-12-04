@@ -54,6 +54,10 @@ namespace BlackBoxFormat
 
     // Заголовок сектора. check — дополнение суммы первых 15 байт:
     // оборванная запись заголовка (питание пропало) не сойдётся.
+    // Старший бит version — HEAD_FLAG: сектор из «головы» полёта (первые
+    // blackbox_head_s секунд). Когда полёт длиннее носителя, голова не
+    // стирается, а переносится копией вперёд, хвост пишется по кругу
+    // (BlackBoxStorage::ringStep); читатель ставит сектора головы первыми.
     struct SectorHeader
     {
         uint32_t magic;
@@ -77,22 +81,26 @@ namespace BlackBoxFormat
         return static_cast<uint8_t>(~sum);
     }
 
-    inline SectorHeader makeHeader(uint32_t seq, uint16_t flight, uint32_t startMs)
+    constexpr uint8_t HEAD_FLAG = 0x80;
+
+    inline SectorHeader makeHeader(uint32_t seq, uint16_t flight, uint32_t startMs, bool head = false)
     {
         SectorHeader h = {};
         h.magic = MAGIC;
         h.seq = seq;
         h.startMs = startMs;
         h.flight = flight;
-        h.version = VERSION;
+        h.version = static_cast<uint8_t>(VERSION | (head ? HEAD_FLAG : 0));
         h.check = headerCheck(h);
         return h;
     }
 
     inline bool isValid(const SectorHeader& h)
     {
-        return h.magic == MAGIC && h.version == VERSION && h.check == headerCheck(h);
+        return h.magic == MAGIC && (h.version & ~HEAD_FLAG) == VERSION && h.check == headerCheck(h);
     }
+
+    inline bool isHead(const SectorHeader& h) { return (h.version & HEAD_FLAG) != 0; }
 
     // --------------------------------------------------------
     // Типы записей

@@ -77,18 +77,49 @@ def crc8(data):
     return crc
 
 
+HEAD_FLAG = 0x80   # старший бит version: сектор головы полёта (P74)
+
+
+def ordered_sectors(data):
+    """Сектора полёта так, как их читать: сначала голова (флаг HEAD_FLAG —
+    первые blackbox_head_s секунд, переносятся по кольцу копией), потом
+    остальное. Без кольца флагов нет — порядок как в файле. Второй
+    элемент — True у первого сектора после головы, если между ними разрыв
+    (полёт был длиннее носителя, середина стёрта)."""
+    head, rest = [], []
+    for at in range(0, len(data) - SECTOR + 1, SECTOR):
+        sector = data[at:at + SECTOR]
+        version = sector[14]
+        (head if sector_valid(sector) and version & HEAD_FLAG else rest).append(sector)
+    out = [(sec, False) for sec in head]
+    if head and rest:
+        last_seq = HEADER.unpack_from(head[-1])[1]
+        first = next((sec for sec in rest if sector_valid(sec)), None)
+        gap = first is not None and HEADER.unpack_from(first)[1] != last_seq + 1
+        out += [(sec, gap and i == 0) for i, sec in enumerate(rest)]
+    else:
+        out += [(sec, False) for sec in rest]
+    return out
+
+
+def sector_valid(sector):
+    magic, _seq, _ms, _flight, version, _check = HEADER.unpack_from(sector)
+    return magic == MAGIC and header_ok(sector[:16]) and version & ~HEAD_FLAG == FORMAT_VERSION
+
+
 def parse_sectors(data):
     """Записи по порядку: (тип, байты данных). Сектор без заголовка —
     пропуск; запись с несошедшимся CRC-8 (питание пропало, пока она
-    писалась) — конец сектора."""
+    писалась) — конец сектора. Разрыв кольца (голова … хвост) — запись
+    ("GAP", b"") между ними."""
     records = []
     bad = torn = 0
-    for at in range(0, len(data) - SECTOR + 1, SECTOR):
-        sector = data[at:at + SECTOR]
-        magic, _seq, _ms, _flight, version, _check = HEADER.unpack_from(sector)
-        if magic != MAGIC or not header_ok(sector[:16]) or version != FORMAT_VERSION:
+    for sector, gap in ordered_sectors(data):
+        if not sector_valid(sector):
             bad += 1
             continue
+        if gap:
+            records.append(("GAP", b""))
         pos = 16
         while pos + 2 <= SECTOR:
             kind, length = sector[pos], sector[pos + 1]
@@ -136,8 +167,16 @@ def decode_records(records):
     events = []
     rows = {}
     unknown = 0
+    gap = False   # разрыв кольца: событие — у первой записи после него
 
     for kind, payload in records:
+        if kind == "GAP":
+            gap = True
+            continue
+        if gap and kind != 0x01 and len(payload) >= 4:
+            gap = False
+            events.append((struct.unpack_from("<I", payload)[0], "GAP",
+                           "ящик: разрыв — середина полёта стёрта кольцом, дальше последние минуты"))
         if kind == 0x01:
             # "<id> <имя> <поля...>" или продолжение "<id> + <поля...>"
             text = payload[4:].decode("utf-8", "replace").split()
@@ -643,7 +682,7 @@ def ring_flights(path):
             if len(raw) < SECTOR:
                 break
             magic, seq, _ms, flight, version, _check = HEADER.unpack_from(raw)
-            if magic == MAGIC and header_ok(raw[:16]) and version == FORMAT_VERSION:
+            if magic == MAGIC and header_ok(raw[:16]) and version & ~HEAD_FLAG == FORMAT_VERSION:
                 sectors.append((seq, flight, index))
             index += 1
     sectors.sort()

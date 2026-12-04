@@ -99,6 +99,7 @@ public:
         mode = m;
         divider = sampleDivider ? sampleDivider : 1;
         fields = params.logFields();
+        setHeadSeconds(static_cast<uint32_t>(params.value(copter::PARAM_BLACKBOX_HEAD_S)));
     }
 
     const copter::LogFields& logFields() const { return fields; }
@@ -240,10 +241,8 @@ private:
         {
             bfl::Writer writer(sink);
             bfl::CopterBflConverter conv(writer);
-            for (uint32_t k = 0; k < f.sectors; ++k)
-            {
-                if (storage.readSector(storage.sectorOf(f, k), header)) conv.sector(header);
-            }
+            // голова полёта первой, потом последние минуты (кольцо P74)
+            storage.forEachInReadOrder(f, header, [&](const uint8_t* sector) { conv.sector(sector); });
             conv.finish();
             sink.flush();
             sink.end();

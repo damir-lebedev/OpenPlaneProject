@@ -39,6 +39,14 @@
 // старого, пока впереди не наберётся нужный запас; полёт protect
 // (последний записанный) не стирается никогда.
 //
+// Голова и кольцо в полёте (ringStep): если носитель умеет стирать в полёте
+// (IFlashRegion::eraseInFlight) и задана голова (setHeadMs), то, когда стёртое
+// кончилось, впереди стираются чужие полёты (и последний тоже), а потом — свой
+// полёт с начала: сектора первых headMs мс (флаг HEAD_FLAG в заголовке)
+// переносятся копией в голову кольца, остальные стираются. Дуга остаётся одной
+// и seq идёт подряд — сверка при включении не меняется; полёт = голова (сектора
+// с флагом, по seq) + последние минуты (без флага, по seq), между ними — разрыв.
+//
 // Запись страницами: байты копятся в буфере страницы (256 байт, у SD — блок 512) и
 // уходят во флеш, когда страница заполнилась, — одна запись флеша на
 // страницу. flush() дописывает неполную страницу; дальше запись
@@ -172,6 +180,17 @@ public:
     }
 
     bool isReady() const { return sectorCount > 0; }
+
+    // Голова полёта: сектора, открытые в первые ms мс полёта, помечаются и в
+    // кольце не стираются (0 — кольца в полёте нет, как раньше).
+    void setHeadMs(uint32_t ms) { headMs = ms; }
+    uint32_t headLengthMs() const { return headMs; }
+    // Пишется ли полёт кольцом, когда место кончится.
+    bool canRing() const { return headMs > 0 && flash.eraseInFlight(); }
+    // Сколько своих секторов стёр открытый полёт (0 — кольцо не понадобилось).
+    uint32_t ringEvicted() const { return flightRingErased; }
+    uint32_t ringCopies = 0;   // перенесено секторов головы (за всё время)
+    uint32_t ringErases = 0;   // стёрто своих секторов хвоста
     uint32_t totalSectors() const { return sectorCount; }
     uint32_t freeSectors() const { return freeCount; }
     uint32_t headSector() const { return head; }
@@ -188,6 +207,10 @@ public:
     {
         closeFlight();
         flightOpen = true;
+        flightStarted = false;
+        flightHeadSectors = 0;
+        flightRingErased = 0;
+        relocatedFrom = UINT32_MAX;
         flightNumber = nextFlight;
         nextFlight = nextNumber(nextFlight);
         return flightNumber;
@@ -274,7 +297,7 @@ public:
     //
     // allowErase = false — только сверка (чтение сектора, ~0.1 мс): так
     // можно и в воздухе, если стёртое место уже есть, но ещё не сверено.
-    bool eraseStep(uint32_t targetFree, uint16_t protect, bool allowErase = true)
+    bool eraseStep(uint32_t targetFree, uint16_t protect, bool allowErase = true, bool allowBlock = true)
     {
         if (!isReady() || freeCount >= usableSectors()) return false;
 
@@ -293,7 +316,7 @@ public:
         if (valid && !needSpace) return false;
 
         uint32_t count = 1;
-        if (index % BlackBoxFormat::SECTORS_PER_BLOCK == 0 && index + BlackBoxFormat::SECTORS_PER_BLOCK <= sectorCount &&
+        if (allowBlock && index % BlackBoxFormat::SECTORS_PER_BLOCK == 0 && index + BlackBoxFormat::SECTORS_PER_BLOCK <= sectorCount &&
             usableSectors() - freeCount >= BlackBoxFormat::SECTORS_PER_BLOCK &&
             blockErasable(index, protect, needSpace))
         {
@@ -313,6 +336,75 @@ public:
         for (uint32_t k = 0; k < count; ++k) forgetSector(index + k);
         freeCount += count;
         return true;
+    }
+
+    // Шаг кольца в полёте (canRing): освободить один сектор впереди головы.
+    // Чужой полёт или мусор — стереть сектор (по одному: блок 64 КБ на
+    // SPI-флеше стирается до секунды); свой сектор головы — перенести копией
+    // в голову кольца и стереть оригинал (стёртого столько же); свой сектор
+    // хвоста — стереть. true — работа была. Голова и открытый сектор не
+    // стираются никогда: если кроме них ничего нет — false (ждать, как раньше).
+    bool ringStep()
+    {
+        if (!isReady() || !flightOpen || !canRing() || freeCount >= usableSectors()) return false;
+
+        const uint32_t index = (head + freeCount) % sectorCount;
+        if (sectorOpen && index == sector) return false;
+        BlackBoxFormat::SectorHeader h;
+        if (!readHeader(index, h) || h.flight != flightNumber)
+        {
+            return eraseStep(freeCount + 1, 0, true, false);
+        }
+
+        if (!flightTotal) return false;
+        Flight& f = flights[flightTotal - 1];
+        if (f.number != flightNumber || f.firstSector != index) return false;
+        // Свой хвост — всё, кроме головы; открытый сектор стирать нельзя.
+        if (f.sectors < flightHeadSectors + 2) return false;
+
+        if (BlackBoxFormat::isHead(h) && index != relocatedFrom)
+        {
+            if (freeCount == 0) return false;
+            relocateHead(index, h);
+            relocatedFrom = index;
+        }
+        if (!flash.erase(index * BlackBoxFormat::SECTOR_SIZE, BlackBoxFormat::SECTOR_SIZE))
+        {
+            eraseErrors++;   // копия уже есть: следующий шаг только сотрёт (relocatedFrom)
+            return true;
+        }
+        eraseOps++;
+        if (relocatedFrom == index)
+        {
+            relocatedFrom = UINT32_MAX;
+        }
+        else
+        {
+            ringErases++;
+            flightRingErased++;
+        }
+        forgetSector(index, true);
+        freeCount++;
+        return true;
+    }
+
+    // Обойти сектора полёта так, как его читать: сначала голова (флаг
+    // HEAD_FLAG, по порядку), потом остальное. Сектор без заголовка — во
+    // втором проходе. fn(buffer) — сектор целиком (SECTOR_SIZE байт).
+    template <typename Fn>
+    void forEachInReadOrder(const Flight& f, uint8_t* buffer, Fn fn)
+    {
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            for (uint32_t k = 0; k < f.sectors; ++k)
+            {
+                if (!readSector(sectorOf(f, k), buffer)) continue;
+                BlackBoxFormat::SectorHeader h;
+                memcpy(&h, buffer, sizeof(h));
+                const bool headSector = BlackBoxFormat::isValid(h) && BlackBoxFormat::isHead(h);
+                if (headSector == (pass == 0)) fn(buffer);
+            }
+        }
     }
 
     // Стереть всё (консоль, без ARM). Долго: до ~40 с на 14 МБ.
@@ -375,6 +467,14 @@ private:
     uint32_t nextSeq = 1;
     uint16_t nextFlight = 1;
     uint16_t evicting = 0;   // полёт, который стирается сейчас (стираем до конца)
+
+    // Голова и кольцо открытого полёта.
+    uint32_t headMs = 0;
+    bool flightStarted = false;          // первый сектор полёта открыт
+    uint32_t flightStartMs = 0;
+    uint32_t flightHeadSectors = 0;      // секторов с флагом головы
+    uint32_t flightRingErased = 0;
+    uint32_t relocatedFrom = UINT32_MAX; // сектор головы уже скопирован, осталось стереть
 
     Flight flights[MAX_FLIGHTS];
     size_t flightTotal = 0;
@@ -609,7 +709,14 @@ private:
         head = (head + 1) % sectorCount;
         freeCount--;
 
-        const BlackBoxFormat::SectorHeader h = BlackBoxFormat::makeHeader(nextSeq++, flightNumber, nowMs);
+        if (!flightStarted)
+        {
+            flightStarted = true;
+            flightStartMs = nowMs;
+        }
+        const bool headSector = canRing() && nowMs - flightStartMs < headMs;
+        if (headSector) flightHeadSectors++;
+        const BlackBoxFormat::SectorHeader h = BlackBoxFormat::makeHeader(nextSeq++, flightNumber, nowMs, headSector);
         memset(page, 0xFF, sizeof(page));
         memcpy(page, &h, sizeof(h));
         position = sizeof(h);
@@ -663,18 +770,43 @@ private:
         return readHeader(before, p) && p.flight == h.flight && p.seq + 1 == h.seq;
     }
 
-    // Сектор стирается: убрать его из начала своего полёта.
-    void forgetSector(uint32_t index)
+    // Сектор головы — копией в голову кольца (кусками SCRATCH_BYTES: целого
+    // сектора в ОЗУ F405 нет). Новый seq, тот же startMs и флаг головы; записи
+    // сектора — байт в байт (CRC у каждой своя). Пустые куски не пишутся.
+    void relocateHead(uint32_t from, const BlackBoxFormat::SectorHeader& old)
+    {
+        const uint32_t to = head;
+        const BlackBoxFormat::SectorHeader h = BlackBoxFormat::makeHeader(nextSeq++, flightNumber, old.startMs, true);
+        for (uint32_t at = 0; at < BlackBoxFormat::SECTOR_SIZE; at += SCRATCH_BYTES)
+        {
+            if (!flash.read(from * BlackBoxFormat::SECTOR_SIZE + at, scratch, sizeof(scratch)))
+            {
+                memset(scratch, 0xFF, sizeof(scratch));
+                if (at == 0) memcpy(scratch, &old, sizeof(old));
+            }
+            if (at == 0) memcpy(scratch, &h, sizeof(h));
+            if (std::all_of(std::begin(scratch), std::end(scratch), [](uint8_t b) { return b == 0xFF; })) continue;
+            if (!flash.write(to * BlackBoxFormat::SECTOR_SIZE + at, scratch, sizeof(scratch))) writeErrors++;
+        }
+        head = (head + 1) % sectorCount;
+        freeCount--;
+        ringCopies++;
+        noteSector(to, h, false);
+    }
+
+    // Сектор стирается: убрать его из начала своего полёта. ring — шаг кольца
+    // своего полёта: начало (голова) переехало копией, полёт не «стирается до конца».
+    void forgetSector(uint32_t index, bool ring = false)
     {
         for (size_t i = 0; i < flightTotal; ++i)
         {
             Flight& f = flights[i];
             if (f.sectors == 0 || f.firstSector != index) continue;
 
-            evicting = f.number;
+            evicting = ring ? 0 : f.number;
             f.firstSector = (f.firstSector + 1) % sectorCount;
             f.sectors--;
-            f.hasStart = false;
+            if (!ring) f.hasStart = false;
             if (f.sectors == 0)
             {
                 memmove(&flights[i], &flights[i + 1], sizeof(Flight) * (flightTotal - i - 1));

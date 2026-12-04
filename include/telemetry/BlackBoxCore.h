@@ -25,7 +25,10 @@ public:
 
     enum class State : uint8_t { Off, Idle, Recording, Stopping };
 
-    explicit BlackBoxCore(BlackBoxStorage& flightStorage) : storage(flightStorage) {}
+    explicit BlackBoxCore(BlackBoxStorage& flightStorage) : storage(flightStorage)
+    {
+        storage.setHeadMs(Config::BLACKBOX_HEAD_S * 1000UL);
+    }
 
     State getState() const { return state; }
     bool isRecording() const override { return state == State::Recording || state == State::Stopping; }
@@ -193,6 +196,8 @@ public:
     // Сколько стёртого держать наготове (по умолчанию BLACKBOX_MIN_FREE_BYTES;
     // маленькому носителю — меньше, иначе стирались бы все полёты).
     void setMinFreeBytes(uint32_t bytes) { minFreeBytes = bytes; }
+    // Голова полёта, с (Config::BLACKBOX_HEAD_S, у коптера blackbox_head_s): 0 — без кольца.
+    void setHeadSeconds(uint32_t seconds) { storage.setHeadMs(seconds * 1000UL); }
     uint32_t minFree() const { return minFreeBytes; }
 
 protected:
@@ -313,6 +318,10 @@ protected:
     uint8_t carry[BlackBoxFormat::MAX_RECORD] = {};
     size_t carryLength = 0;
     bool fullReported = false;
+    bool ringReported = false;
+    static constexpr uint32_t RING_SLACK_SECTORS = 2;
+    static constexpr uint32_t RING_RETRY_MS = 100;
+    uint32_t ringIdleMs = 0;
     uint32_t reportedMediaErrors = 0;
     uint32_t mediaReportMs = 0;
     uint32_t lastEraseMs = 0;
@@ -484,6 +493,10 @@ protected:
             buildHeader(storage.openFlight(), ms);
         }
 
+        // Кольцо в полёте: держать пару стёртых секторов впереди (один шаг —
+        // одно стирание или перенос сектора головы).
+        if (storage.canRing() && storage.freeSectors() < RING_SLACK_SECTORS) tryRing();
+
         int writes = 0;
         while (writes == 0)
         {
@@ -550,6 +563,7 @@ protected:
     // последние минуты); на земле без ARM — стереть старый полёт.
     void onFull()
     {
+        if (storage.canRing() && tryRing()) return;
         if (!fullReported)
         {
             fullReported = true;
@@ -574,11 +588,41 @@ protected:
         }
     }
 
+    // Шаг кольца. Не вышло (впереди только голова и открытый сектор) — не
+    // пробовать снова RING_RETRY_MS: каждая проба — чтение заголовка с носителя.
+    bool tryRing()
+    {
+        const uint32_t ms = millis();
+        if (ringIdleMs && ms - ringIdleMs < RING_RETRY_MS) return false;
+        if (!storage.ringStep())
+        {
+            ringIdleMs = ms ? ms : 1;
+            return false;
+        }
+        ringIdleMs = 0;
+        reportRing();
+        return true;
+    }
+
+    // Первый стёртый свой сектор: событие в журнал и строка в консоль.
+    void reportRing()
+    {
+        if (ringReported || !storage.ringEvicted()) return;
+        ringReported = true;
+        char text[BlackBoxFormat::MAX_PAYLOAD];
+        snprintf(text, sizeof(text), "ящик: место кончилось — первые %lu с сохранены, дальше по кругу",
+                 static_cast<unsigned long>(storage.headLengthMs() / 1000));
+        uint8_t record[BlackBoxFormat::MAX_RECORD];
+        ring.push(record, textRecord(record, BlackBoxFormat::REC_EVENT, text));
+        Serial.printf("BlackBox: %s\n", text);
+    }
+
     void finishFlight()
     {
         storage.closeFlight();
         headerLength = headerPosition = 0;
         fullReported = false;
+        ringReported = false;
         state = State::Idle;
 
         if (const BlackBoxStorage::Flight* f = storage.newestFlight())

@@ -82,6 +82,7 @@ public:
 
     uint32_t size() const override { return bytes; }
     uint32_t writeUnit() const override { return PAGE; }
+    bool eraseInFlight() const override { return true; }
 
     bool read(uint32_t offset, void* data, size_t length) override
     {

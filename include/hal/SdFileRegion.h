@@ -102,6 +102,7 @@ public:
 
     // Блок карты целиком: без чтения-дополнения и без второй записи того же блока.
     uint32_t writeUnit() const override { return 512; }
+    bool eraseInFlight() const override { return true; }
 
     bool ringMarkedEmpty() override
     {

@@ -417,6 +417,7 @@ namespace copter
         PARAM_BLACKBOX_DISABLE_PIDS,
         PARAM_BLACKBOX_DISABLE_GPS,
         PARAM_BLACKBOX_DISABLE_DEBUG,
+        PARAM_BLACKBOX_HEAD_S,         // P74: голова полёта + кольцо в полёте
         PARAM_SMALL_ANGLE,
         PARAM_AUTO_DISARM_DELAY,
         PARAM_RUNAWAY_TAKEOFF_PREVENTION,
@@ -1163,6 +1164,8 @@ namespace copter
               "не писать решения GPS (навигация и возврат пишутся)" },
             { "blackbox_disable_debug", kEnum, kMaster, kGroupBlackbox, 0, 1, 0, kTable, "", OFF_ON, 2,
               "не писать debug[], даже если debug_mode выбран" },
+            { "blackbox_head_s", kInt, kMaster, kGroupBlackbox, 0, 600, 120, kTable, "с", nullptr, 0,
+              "полёт длиннее носителя: первые столько секунд (взлёт) не стираются, дальше запись по кругу — последние минуты есть всегда; 0 — ждать в очереди, как раньше" },
             { "small_angle", kInt, kMaster, kGroupSafety, 0, 180, 25, kTable, "°", nullptr, 0,
               "стоит наклонённым больше — не армить; 180 — без проверки" },
             { "auto_disarm_delay", kInt, kMaster, kGroupSafety, 0, 60, 5, kTable, "с", nullptr, 0,

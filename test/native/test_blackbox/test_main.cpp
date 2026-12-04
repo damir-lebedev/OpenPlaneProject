@@ -97,6 +97,28 @@ namespace
         return out;
     }
 
+    // Как читают декодеры: сектора головы (HEAD_FLAG) первыми, потом остальное.
+    std::vector<Rec> readFlightOrdered(BlackBoxStorage& storage, uint16_t number)
+    {
+        std::vector<Rec> out;
+        const BlackBoxStorage::Flight* f = storage.findFlight(number);
+        if (!f) return out;
+        std::vector<uint8_t> sector(SECTOR);
+        storage.forEachInReadOrder(*f, sector.data(), [&](const uint8_t* data) {
+            const std::vector<Rec> part = parseSector(data);
+            out.insert(out.end(), part.begin(), part.end());
+        });
+        return out;
+    }
+
+    // Носитель, который можно стирать в полёте (как SD-карта и SPI-флеш).
+    struct RingPartition : Esp32FlashPartition
+    {
+        using Esp32FlashPartition::Esp32FlashPartition;
+        bool inFlight = false;
+        bool eraseInFlight() const override { return inFlight; }
+    };
+
     std::vector<Rec> readFlight(BlackBoxStorage& storage, uint16_t number)
     {
         std::vector<Rec> out;
@@ -181,7 +203,7 @@ namespace
         ArmingManager arming{ &autopilot };
         FlightController controller{ receiver, mixer, throttle, arming, outputs, &autopilot, &switches };
         LoopStats stats;
-        Esp32FlashPartition flash{ "blackbox" };
+        RingPartition flash{ "blackbox" };
         BlackBoxStorage storage{ flash };
         BlackBox box{ controller, autopilot, stats, storage, &switches };
         RcChannels rc;
@@ -892,6 +914,121 @@ void test_flight_longer_than_the_partition_is_closed_without_its_tail()
     TEST_ASSERT_EQUAL(BlackBox::State::Recording, rig.box.getState());
 }
 
+// P74: полёт длиннее носителя — голова (первые headMs) на месте, хвост по
+// кругу, последние записи есть; дуга одна — после перезагрузки то же самое.
+void test_ring_in_flight_keeps_head_and_newest_tail()
+{
+    fake::FlashPartition& part = fake::addPartition("blackbox", 16 * SECTOR);
+    RingPartition flash("blackbox");
+    flash.begin();
+    flash.inFlight = true;
+    writeFlightDirect(flash, 200);   // старый полёт #1 (~3 сектора)
+
+    BlackBoxStorage storage(flash);
+    storage.begin();
+    storage.setHeadMs(100);
+    const uint16_t number = storage.openFlight();
+    // запись в 1 мс, 68 в секторе: голова — 2 сектора; всего ~45 секторов = 3 круга
+    for (uint32_t i = 0; i < 3000; ++i)
+    {
+        if (storage.freeSectors() < 2) storage.ringStep();
+        const std::vector<uint8_t> r = record(REC_SYS, i, 54, static_cast<uint8_t>(i));
+        int result = storage.append(r.data(), r.size(), i);
+        for (int tries = 0; result < 0 && tries < 4; ++tries)
+        {
+            storage.ringStep();
+            result = storage.append(r.data(), r.size(), i);
+        }
+        TEST_ASSERT_TRUE_MESSAGE(result >= 0, "кольцо не освободило место");
+    }
+    storage.closeFlight();
+    TEST_ASSERT_TRUE(storage.ringCopies >= 4);       // голова переезжала на каждом круге
+    TEST_ASSERT_TRUE(storage.ringErases > 20);
+    TEST_ASSERT_EQUAL(0u, part.bitRaises);
+
+    auto check = [&](BlackBoxStorage& st) {
+        TEST_ASSERT_NULL(st.findFlight(1));         // старый ушёл ради кольца
+        TEST_ASSERT_EQUAL(1u, st.flightCount());
+        TEST_ASSERT_TRUE(st.flight(0).hasStart);
+        const std::vector<Rec> recs = readFlightOrdered(st, number);
+        TEST_ASSERT_TRUE(recs.size() > 100);
+        // голова: с 0 подряд, не меньше 100 мс
+        size_t k = 0;
+        while (k < recs.size() && recs[k].t() == k) ++k;
+        TEST_ASSERT_TRUE(k >= 100);
+        TEST_ASSERT_TRUE(k < 400);
+        // разрыв, дальше подряд до самой последней записи
+        const uint32_t tailStart = recs[k].t();
+        TEST_ASSERT_TRUE(tailStart > k);
+        for (size_t j = k; j < recs.size(); ++j) TEST_ASSERT_EQUAL_UINT32(tailStart + (j - k), recs[j].t());
+        TEST_ASSERT_EQUAL_UINT32(2999u, recs.back().t());
+        // кольцо 16 секторов: головы 2, хвоста — почти всё остальное
+        TEST_ASSERT_TRUE(recs.size() - k > 10 * 60);
+    };
+    check(storage);
+
+    BlackBoxStorage again(flash);
+    again.begin();
+    check(again);
+    // следующий полёт после перезагрузки освобождает место как обычно
+    again.setHeadMs(100);
+    again.openFlight();
+    TEST_ASSERT_TRUE(again.ringStep());
+    TEST_ASSERT_TRUE(again.freeSectors() > 0);
+}
+
+// Голова дольше носителя: стирать нечего — как раньше, ждать в очереди.
+void test_ring_never_erases_the_head_itself()
+{
+    fake::addPartition("blackbox", 6 * SECTOR);
+    RingPartition flash("blackbox");
+    flash.begin();
+    flash.inFlight = true;
+    BlackBoxStorage storage(flash);
+    storage.begin();
+    storage.setHeadMs(1000000);
+    storage.openFlight();
+    int result = 0;
+    uint32_t i = 0;
+    for (; i < 2000 && result >= 0; ++i)
+    {
+        const std::vector<uint8_t> r = record(REC_SYS, i, 54, 1);
+        result = storage.append(r.data(), r.size(), i);
+        while (result < 0 && storage.ringStep()) result = storage.append(r.data(), r.size(), i);
+    }
+    TEST_ASSERT_TRUE(result < 0);
+    TEST_ASSERT_FALSE(storage.ringStep());
+    TEST_ASSERT_EQUAL(0u, storage.ringErases);
+    storage.closeFlight();
+    TEST_ASSERT_EQUAL_UINT32(0u, readFlightOrdered(storage, 1).front().t());
+}
+
+// Самолёт целиком: ручная запись длиннее раздела на «SD» — закрыта с концом.
+void test_box_on_sd_like_media_rings_and_keeps_the_end()
+{
+    fake::FlashPartition& part = fake::addPartition("blackbox", 24 * SECTOR);
+    Rig rig;
+    rig.flash.inFlight = true;
+    rig.box.setHeadSeconds(2);
+    rig.box.requestManualStart();
+    rig.run(20000);   // ~360 КБ в разделе на ~96 КБ
+    rig.box.requestManualStop();
+    rig.tick();
+    rig.drain();
+    TEST_ASSERT_EQUAL(BlackBox::State::Idle, rig.box.getState());
+    const std::string out = takeSerial();
+    TEST_ASSERT_FALSE(contains(out, "длиннее раздела"));
+    TEST_ASSERT_TRUE(contains(out, "первые 2 с сохранены, дальше по кругу"));
+    TEST_ASSERT_EQUAL(0u, part.bitRaises);
+
+    BlackBoxStorage st(rig.flash);
+    st.begin();
+    TEST_ASSERT_EQUAL(1u, st.flightCount());
+    const std::vector<Rec> recs = readFlightOrdered(st, st.flight(0).number);
+    TEST_ASSERT_EQUAL(REC_SCHEMA, recs.front().type);   // схема из головы — первой
+    TEST_ASSERT_EQUAL(REC_END, recs.back().type);       // конец на месте
+}
+
 void test_host_list_and_download_frames_with_crc()
 {
     Rig rig;
@@ -1057,6 +1194,9 @@ int main()
     RUN_TEST(test_power_record_scales_battery_and_current_dividers);
     RUN_TEST(test_flash_full_in_the_air_keeps_data_in_ring_and_flushes_after_landing);
     RUN_TEST(test_flight_longer_than_the_partition_is_closed_without_its_tail);
+    RUN_TEST(test_ring_in_flight_keeps_head_and_newest_tail);
+    RUN_TEST(test_ring_never_erases_the_head_itself);
+    RUN_TEST(test_box_on_sd_like_media_rings_and_keeps_the_end);
     RUN_TEST(test_host_list_and_download_frames_with_crc);
     RUN_TEST(test_console_menu_and_host_commands);
     RUN_TEST(test_no_partition_leaves_the_box_off);

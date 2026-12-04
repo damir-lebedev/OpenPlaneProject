@@ -39,6 +39,11 @@ public:
     // Сколько байт писать за раз (BlackBoxStorage копит столько и пишет
     // одним write): у NOR-флеша — страница 256, у SD-карты — блок 512.
     virtual uint32_t writeUnit() const { return 256; }
+    // Стирать можно и в полёте: процессор при этом не стоит (SD-карта —
+    // запись блоков 0xFF, SPI-флеш — команда микросхеме и ожидание с паузами).
+    // Тогда полёт длиннее носителя пишется кольцом внутри себя (голова +
+    // хвост, BlackBoxStorage::ringStep). Встроенный флеш ESP32 — нет.
+    virtual bool eraseInFlight() const { return false; }
     virtual void markRingEmpty() {}
     virtual void clearRingMark() {}
 };
